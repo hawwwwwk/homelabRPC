@@ -1,0 +1,377 @@
+package discord
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/hawwwwwk/homelabRPC/internal/tokens"
+)
+
+// Activity types (gateway ActivityObject.type)
+const (
+	ActivityTypePlaying   = 0
+	ActivityTypeListening = 2
+	ActivityTypeWatching  = 3
+)
+
+type Timestamps struct {
+	Start int64 `json:"start,omitempty"` // unix ms
+	End   int64 `json:"end,omitempty"`   // unix ms
+}
+
+type Assets struct {
+	LargeImage string `json:"large_image,omitempty"` // asset key or external URL
+	LargeText  string `json:"large_text,omitempty"`
+}
+
+type Activity struct {
+	Name         string      `json:"name"`
+	ActivityType int         `json:"type"`
+	State        string      `json:"state,omitempty"`
+	Details      string      `json:"details,omitempty"`
+	Timestamps   *Timestamps `json:"timestamps,omitempty"`
+	Assets       *Assets     `json:"assets,omitempty"`
+}
+
+var errUnauthorized = errors.New("discord gateway: unauthorized, re-link account")
+
+type frame struct {
+	Op int             `json:"op"`
+	T  string          `json:"t,omitempty"`
+	S  *int            `json:"s,omitempty"`
+	D  json.RawMessage `json:"d,omitempty"`
+}
+
+type Gateway struct {
+	oauth *OAuth
+	log   *slog.Logger
+	debug bool
+
+	mu      sync.Mutex
+	current *Activity
+	conn    *websocket.Conn
+
+	connected atomic.Bool
+	lastErr   atomic.Value // string
+	userName  atomic.Value // string
+}
+
+func NewGateway(oauth *OAuth, debug bool, log *slog.Logger) *Gateway {
+	return &Gateway{oauth: oauth, log: log, debug: debug}
+}
+
+// SetActivity updates the presence. nil clears it. Duplicate updates are skipped.
+func (g *Gateway) SetActivity(a *Activity) {
+	g.mu.Lock()
+	newJSON, _ := json.Marshal(a)
+	oldJSON, _ := json.Marshal(g.current)
+	g.current = a
+	changed := string(newJSON) != string(oldJSON)
+	conn := g.conn
+	g.mu.Unlock()
+
+	if !changed {
+		return
+	}
+	if conn != nil {
+		if err := g.sendPresence(conn, a); err != nil {
+			g.log.Warn("presence send failed", "error", err)
+		}
+	}
+}
+
+func (g *Gateway) Connected() bool { return g.connected.Load() }
+
+func (g *Gateway) CurrentActivity() *Activity {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.current
+}
+func (g *Gateway) LastError() string {
+	if v, ok := g.lastErr.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+func (g *Gateway) UserName() string {
+	if v, ok := g.userName.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// Run connects to the gateway and keeps presence in sync. Blocks until ctx is done.
+func (g *Gateway) Run(ctx context.Context) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		tok, err := g.oauth.Token(ctx)
+		if err != nil {
+			g.log.Warn("token fetch failed", "error", err)
+		}
+		if tok == nil {
+			g.connected.Store(false)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+			continue
+		}
+
+		err = g.connectOnce(ctx, tok)
+		if ctx.Err() != nil {
+			return
+		}
+		g.connected.Store(false)
+
+		if errors.Is(err, errUnauthorized) {
+			g.setErr("discord token rejected, re-link your account")
+			g.log.Warn("gateway rejected token, will retry in 60s (re-link via the web ui)")
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(60 * time.Second):
+			}
+			backoff = time.Second
+			continue
+		}
+		if err != nil {
+			g.setErr(err.Error())
+			g.log.Warn("gateway connection lost", "error", err)
+		} else {
+			g.setErr("")
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if backoff < 30*time.Second {
+			backoff *= 2
+		}
+	}
+}
+
+func (g *Gateway) setErr(s string) { g.lastErr.Store(s) }
+
+func (g *Gateway) resolveGatewayURL(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/gateway", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return "", err
+	}
+	if out.URL == "" {
+		return "", errors.New("empty gateway url")
+	}
+	return out.URL + "/?v=10&encoding=json", nil
+}
+
+func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) error {
+	wsURL, err := g.resolveGatewayURL(ctx)
+	if err != nil {
+		return fmt.Errorf("resolve gateway: %w", err)
+	}
+	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
+	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			return errUnauthorized
+		}
+		return fmt.Errorf("dial gateway: %w", err)
+	}
+
+	g.mu.Lock()
+	g.conn = conn
+	current := g.current
+	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		g.conn = nil
+		g.mu.Unlock()
+		conn.Close()
+	}()
+
+	// wait for hello
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	var hello struct {
+		Op int `json:"op"`
+		D  struct {
+			HeartbeatInterval float64 `json:"heartbeat_interval"`
+		} `json:"d"`
+	}
+	if err := conn.ReadJSON(&hello); err != nil {
+		return fmt.Errorf("read hello: %w", err)
+	}
+	if hello.Op != 10 {
+		return fmt.Errorf("expected hello, got op %d", hello.Op)
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+
+	interval := time.Duration(hello.D.HeartbeatInterval) * time.Millisecond
+	if interval <= 0 {
+		interval = 45 * time.Second
+	}
+
+	// identify with the oauth access token
+	id := map[string]any{
+		"op": 2,
+		"d": map[string]any{
+			"token": tok.AccessToken,
+			"properties": map[string]string{
+				"os":      "linux",
+				"browser": "homelabRPC",
+				"device":  "homelabRPC",
+			},
+			"compress": false,
+		},
+	}
+	if err := conn.WriteJSON(id); err != nil {
+		return fmt.Errorf("identify: %w", err)
+	}
+	g.log.Info("gateway: identify sent, waiting for ready")
+
+	// heartbeat + ack tracking
+	var (
+		hbMu       sync.Mutex
+		lastSeq    *int
+		missedAcks int
+	)
+	hbDone := make(chan struct{})
+	defer close(hbDone)
+	go func() {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-hbDone:
+				return
+			case <-ctx.Done():
+				conn.Close()
+				return
+			case <-t.C:
+				hbMu.Lock()
+				missedAcks++
+				seq := lastSeq
+				hbMu.Unlock()
+				payload := map[string]any{"op": 1, "d": seq}
+				if g.debug {
+					g.log.Debug("gateway: heartbeat sent", "missed", missedAcks)
+				}
+				if err := conn.WriteJSON(payload); err != nil {
+					return
+				}
+				if missedAcks >= 3 {
+					g.log.Warn("gateway: heartbeat acks missed, reconnecting")
+					conn.Close()
+					return
+				}
+			}
+		}
+	}()
+
+	// send current presence right after we're ready (handled in read loop)
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(interval * 3))
+		var f frame
+		if err := conn.ReadJSON(&f); err != nil {
+			if websocket.IsCloseError(err,
+				websocket.CloseNormalClosure,
+				websocket.CloseGoingAway,
+			) {
+				return nil
+			}
+			if ce, ok := err.(*websocket.CloseError); ok && ce.Code == 4004 {
+				return errUnauthorized
+			}
+			return fmt.Errorf("read: %w", err)
+		}
+		if g.debug {
+			g.log.Debug("gateway: frame", "op", f.Op, "t", f.T)
+		}
+		if f.S != nil {
+			hbMu.Lock()
+			lastSeq = f.S
+			hbMu.Unlock()
+		}
+
+		switch f.Op {
+		case 0: // dispatch
+			switch f.T {
+			case "READY":
+				var readyData struct {
+					User struct {
+						ID         string `json:"id"`
+						Username   string `json:"username"`
+						GlobalName string `json:"global_name"`
+					} `json:"user"`
+				}
+				if len(f.D) > 0 {
+					json.Unmarshal(f.D, &readyData)
+				}
+				name := readyData.User.GlobalName
+				if name == "" {
+					name = readyData.User.Username
+				}
+				g.userName.Store(name)
+				g.connected.Store(true)
+				g.log.Info("gateway: connected", "user", name)
+				if current != nil {
+					if err := g.sendPresence(conn, current); err != nil {
+						g.log.Warn("gateway: initial presence send failed", "error", err)
+					}
+				}
+			case "RESUMED":
+				g.log.Info("gateway: session resumed")
+			}
+		case 1: // server wants a heartbeat now
+			hbMu.Lock()
+			seq := lastSeq
+			missedAcks = 0
+			hbMu.Unlock()
+			conn.WriteJSON(map[string]any{"op": 1, "d": seq})
+		case 7: // reconnect
+			return errors.New("gateway: server requested reconnect")
+		case 9: // invalid session
+			return errors.New("gateway: invalid session")
+		case 11: // heartbeat ack
+			hbMu.Lock()
+			missedAcks = 0
+			hbMu.Unlock()
+		}
+	}
+}
+
+func (g *Gateway) sendPresence(conn *websocket.Conn, a *Activity) error {
+	activities := []any{}
+	if a != nil {
+		activities = []any{a}
+	}
+	payload := map[string]any{
+		"op": 3,
+		"d": map[string]any{
+			"since":      nil,
+			"activities": activities,
+			"status":     "online",
+			"afk":        false,
+		},
+	}
+	return conn.WriteJSON(payload)
+}

@@ -1,0 +1,23 @@
+services:
+  homelabrpc:
+    build: .
+    container_name: homelabrpc
+    restart: unless-stopped
+    ports:
+      - "8097:8097"
+    environment:
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET}
+      JELLYFIN_URL: ${JELLYFIN_URL}
+      JELLYFIN_API_KEY: ${JELLYFIN_API_KEY}
+      # optional, uncomment to override defaults
+      # JELLYFIN_USERNAME: your-jellyfin-username
+      # ACTIVITY_NAME: Jellyfin
+      # POLL_INTERVAL_SECONDS: "5"
+      # DISCORD_REDIRECT_URI: http://localhost:8097/auth/discord/callback
+      # DISCORD_DEBUG: "0"
+    volumes:
+      - homelabrpc-data:/data
+
+volumes:
+  homelabrpc-data:
