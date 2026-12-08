@@ -76,5 +76,8 @@ internal/config/   env config
 internal/discord/  oauth + gateway websocket client
 internal/sources/  jellyfin sessions poller
 internal/tokens/   json token persistence
-internal/web/      status page + oauth callback endpoints
+internal/web/      7.css status page + oauth callback endpoints
 ```
+
+Use [7.css](https://github.com/khang-nd/7.css) components for new web UI.
+The stylesheet is bundled with the Go server in `internal/web/assets/7.css`.

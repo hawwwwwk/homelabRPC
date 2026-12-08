@@ -14,7 +14,7 @@ import (
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 )
 
-//go:embed index.html
+//go:embed index.html assets/7.css
 var pages embed.FS
 
 type Server struct {
@@ -37,6 +37,9 @@ func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *s
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /assets/7.css", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, pages, "assets/7.css")
+	})
 	mux.HandleFunc("GET /auth/discord", s.handleLogin)
 	mux.HandleFunc("GET /auth/discord/callback", s.handleCallback)
 	mux.HandleFunc("POST /auth/logout", s.handleLogout)

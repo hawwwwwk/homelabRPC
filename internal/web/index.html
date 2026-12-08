@@ -5,82 +5,92 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="5">
 <title>homelab rpc</title>
+<link rel="stylesheet" href="/assets/7.css">
 <style>
-  :root { color-scheme: dark; }
   body {
-    font-family: system-ui, sans-serif;
-    background: #1e1f22; color: #dbdee1;
-    max-width: 560px; margin: 3rem auto; padding: 0 1rem;
+    background: #dceaf5;
+    margin: 0;
+    padding: clamp(1rem, 5vw, 3rem) 1rem;
   }
-  h1 { font-size: 1.3rem; }
-  .card {
-    background: #2b2d31; border-radius: 8px;
-    padding: 1rem 1.25rem; margin-bottom: 1rem;
+  main {
+    max-width: 560px;
+    margin: 0 auto;
+    overflow-wrap: anywhere;
   }
-  .row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
-  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: .5rem; }
-  .ok { background: #23a559; }
-  .bad { background: #f23f43; }
-  .muted { color: #949ba4; font-size: .9rem; }
-  a.button, button {
-    background: #5865f2; color: #fff; border: 0; border-radius: 4px;
-    padding: .5rem 1rem; font-size: .95rem; cursor: pointer;
-    text-decoration: none; display: inline-block;
+  .title-bar-text {
+    margin: 0;
+    font-size: 1em;
+    font-weight: normal;
   }
-  button.danger { background: #da373c; }
-  img.cover { max-width: 120px; border-radius: 6px; }
-  .err { color: #f23f43; font-size: .85rem; margin-top: .5rem; }
+  fieldset { min-inline-size: 0; }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem;
+  }
+  .row button { white-space: nowrap; }
+  .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: .25rem;
+  }
+  .ok { background: #28743c; }
+  .bad { background: #a4262c; }
+  .cover { max-width: min(120px, 35%); height: auto; }
+  .error-message { color: #a4262c; }
 </style>
 </head>
 <body>
-<h1>homelab rpc</h1>
-
-<div class="card">
-  <div class="row">
-    <div>
-      <strong>discord</strong><br>
-      {{if .Linked}}
-        <span class="muted">linked as {{.UserName}}</span>
-      {{else}}
-        <span class="muted">not linked</span>
-      {{end}}
-    </div>
-    {{if .Linked}}
-    <form method="post" action="/auth/logout"><button class="danger" type="submit">unlink</button></form>
-    {{else}}
-    <a class="button" href="/auth/discord">connect discord</a>
-    {{end}}
+<main class="window glass active">
+  <div class="title-bar">
+    <h1 class="title-bar-text">homelab rpc</h1>
   </div>
-  <div class="row" style="margin-top:.75rem">
-    <span class="muted">
-      <span class="dot {{if .GatewayUp}}ok{{else}}bad{{end}}"></span>
-      {{if .GatewayUp}}gateway connected{{else}}gateway offline{{end}}
-    </span>
+  <div class="window-body has-space">
+    <fieldset>
+      <legend>Discord</legend>
+      <div class="row">
+        <span>{{if .Linked}}linked as {{.UserName}}{{else}}not linked{{end}}</span>
+        {{if .Linked}}
+        <form method="post" action="/auth/logout">
+          <button type="submit">unlink</button>
+        </form>
+        {{else}}
+        <form method="get" action="/auth/discord">
+          <button type="submit" class="default">connect discord</button>
+        </form>
+        {{end}}
+      </div>
+      <div>
+        <span class="dot {{if .GatewayUp}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
+        {{if .GatewayUp}}gateway connected{{else}}gateway offline{{end}}
+      </div>
+      {{if .LastError}}<div class="error-message">{{.LastError}}</div>{{end}}
+    </fieldset>
+
+    <fieldset>
+      <legend>Currently playing</legend>
+      <div class="row">
+        <span>{{if .ActivityLine}}{{.ActivityLine}}{{else}}nothing{{end}}</span>
+        {{if .ActivityImage}}<img class="cover" src="{{.ActivityImage}}" alt="">{{end}}
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Jellyfin</legend>
+      <div>{{.JellyfinURL}}</div>
+      <div>
+        <span class="dot {{if .JellyfinOK}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
+        {{if .JellyfinOK}}reachable{{else}}unreachable{{end}}
+      </div>
+    </fieldset>
   </div>
-  {{if .LastError}}<div class="err">{{.LastError}}</div>{{end}}
-</div>
-
-<div class="card">
-  <div class="row">
-    <div>
-      <strong>currently playing</strong><br>
-      {{if .ActivityLine}}
-        <span>{{.ActivityLine}}</span>
-      {{else}}
-        <span class="muted">nothing</span>
-      {{end}}
-    </div>
-    {{if .ActivityImage}}<img class="cover" src="{{.ActivityImage}}" alt="">{{end}}
+  <div class="status-bar">
+    <p class="status-bar-field">auto-refreshes every 5s</p>
+    <p class="status-bar-field">activity name: {{.ActivityName}}</p>
   </div>
-</div>
-
-<div class="card">
-  <strong>jellyfin</strong>
-  <span class="muted">({{.JellyfinURL}})</span><br>
-  <span class="dot {{if .JellyfinOK}}ok{{else}}bad{{end}}"></span>
-  <span class="muted">{{if .JellyfinOK}}reachable{{else}}unreachable{{end}}</span>
-</div>
-
-<p class="muted">auto-refreshes every 5s · activity name: {{.ActivityName}}</p>
+</main>
 </body>
 </html>
