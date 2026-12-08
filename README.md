@@ -43,6 +43,8 @@ then open <http://localhost:8097> and hit **connect discord**.
 > note: `JELLYFIN_URL` must be reachable *from the container*. if jellyfin runs
 > in another container, use its container name (e.g. `http://jellyfin:8096`) or
 > `http://host.docker.internal:8096` depending on your setup.
+> cover art also needs to be reachable by Discord's media proxy without Jellyfin
+> credentials. playback details still work when artwork is unavailable.
 
 ## configuration
 

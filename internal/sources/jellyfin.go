@@ -30,10 +30,12 @@ type Source struct {
 	client *http.Client
 	log    *slog.Logger
 
-	mu        sync.Mutex
-	healthy   bool
-	lastKey   string
-	lastStart time.Time
+	mu           sync.Mutex
+	healthy      bool
+	lastSession  string
+	lastItem     string
+	lastPosition time.Duration
+	lastStart    time.Time
 }
 
 func NewJellyfin(cfg *config.Config, log *slog.Logger) *Source {
@@ -63,6 +65,7 @@ type item struct {
 }
 
 type session struct {
+	ID   string `json:"Id"`
 	User struct {
 		Name string `json:"Name"`
 	} `json:"User"`
@@ -123,32 +126,44 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 
 	sess := sessions[bestIdx]
 	it := sess.NowPlayingItem
-	pos := time.Duration(sess.PlayState.PositionTicks) * 100 * time.Microsecond
-	dur := time.Duration(it.RunTimeTicks) * 100 * time.Microsecond
+	// jellyfin ticks are 100ns each
+	pos := time.Duration(sess.PlayState.PositionTicks) * 100 * time.Nanosecond
+	dur := time.Duration(it.RunTimeTicks) * 100 * time.Nanosecond
 
 	np := &NowPlaying{
 		ItemID:    it.ID,
 		MediaType: it.Type,
 		Title:     it.Name,
 		State:     stateLine(it),
-		ImageURL: fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512&ApiKey=%s",
-			s.cfg.JellyfinURL, it.ID, s.cfg.JellyfinAPIKey),
-		Duration: dur,
-		Paused:   sess.PlayState.IsPaused,
+		ImageURL:  fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ID),
+		Duration:  dur,
+		Paused:    sess.PlayState.IsPaused,
 	}
 	if it.Type == "Episode" && it.SeriesName != "" {
 		np.Title = it.SeriesName
 	}
 
-	// keep a stable start time for the same item so timestamps don't jump
-	s.mu.Lock()
-	if s.lastKey == it.ID && !s.lastStart.IsZero() {
-		np.Start = s.lastStart
-	} else {
-		np.Start = time.Now().Add(-pos)
-		s.lastKey = it.ID
-		s.lastStart = np.Start
+	// Keep the timer stable between progress reports and re-anchor after a
+	// seek or resume. Small differences from client reporting lag are normal.
+	now := time.Now()
+	reportedAt := sess.LastActivityDate
+	if reportedAt.IsZero() || reportedAt.After(now) {
+		reportedAt = now
 	}
+	start := reportedAt.Add(-pos)
+	s.mu.Lock()
+	switch {
+	case np.Paused:
+		s.lastStart = time.Time{}
+	case s.lastSession != sess.ID || s.lastItem != it.ID || s.lastStart.IsZero():
+		s.lastStart = start
+	case pos != s.lastPosition && start.Sub(s.lastStart).Abs() > 2*time.Second:
+		s.lastStart = start
+	}
+	s.lastSession = sess.ID
+	s.lastItem = it.ID
+	s.lastPosition = pos
+	np.Start = s.lastStart
 	s.mu.Unlock()
 
 	return np, nil
@@ -183,7 +198,9 @@ func (s *Source) setHealthy(b bool) {
 
 func (s *Source) resetTrack() {
 	s.mu.Lock()
-	s.lastKey = ""
+	s.lastSession = ""
+	s.lastItem = ""
+	s.lastPosition = 0
 	s.lastStart = time.Time{}
 	s.mu.Unlock()
 }

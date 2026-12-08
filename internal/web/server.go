@@ -82,9 +82,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		if a.State != "" {
 			d.ActivityLine += " (" + a.State + ")"
 		}
-		if a.Assets != nil {
-			d.ActivityImage = a.Assets.LargeImage
-		}
+		d.ActivityImage = a.ImageURL
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.tmpl.Execute(w, d); err != nil {

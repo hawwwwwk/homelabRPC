@@ -29,7 +29,7 @@ type Timestamps struct {
 }
 
 type Assets struct {
-	LargeImage string `json:"large_image,omitempty"` // asset key or external URL
+	LargeImage string `json:"large_image,omitempty"` // asset key or mp:external/ path
 	LargeText  string `json:"large_text,omitempty"`
 }
 
@@ -40,6 +40,7 @@ type Activity struct {
 	Details      string      `json:"details,omitempty"`
 	Timestamps   *Timestamps `json:"timestamps,omitempty"`
 	Assets       *Assets     `json:"assets,omitempty"`
+	ImageURL     string      `json:"-"` // browser preview only
 }
 
 var errUnauthorized = errors.New("discord gateway: unauthorized, re-link account")
@@ -57,7 +58,7 @@ type Gateway struct {
 	log      *slog.Logger
 	debug    bool
 
-	mu      sync.Mutex
+	mu      sync.Mutex // protects current, conn, and websocket writes after identify
 	current *Activity
 	conn    *websocket.Conn
 
@@ -73,19 +74,15 @@ func NewGateway(oauth *OAuth, clientID string, debug bool, log *slog.Logger) *Ga
 // SetActivity updates the presence. nil clears it. Duplicate updates are skipped.
 func (g *Gateway) SetActivity(a *Activity) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	newJSON, _ := json.Marshal(a)
 	oldJSON, _ := json.Marshal(g.current)
 	g.current = a
-	changed := string(newJSON) != string(oldJSON)
-	conn := g.conn
-	g.mu.Unlock()
 
-	if !changed {
-		return
-	}
-	if conn != nil {
-		if err := g.sendPresence(conn, a); err != nil {
+	if g.conn != nil && string(newJSON) != string(oldJSON) {
+		if err := g.sendPresence(g.conn, a); err != nil {
 			g.log.Warn("presence send failed", "error", err)
+			g.conn.Close()
 		}
 	}
 }
@@ -200,13 +197,10 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 		return fmt.Errorf("dial gateway: %w", err)
 	}
 
-	g.mu.Lock()
-	g.conn = conn
-	current := g.current
-	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
 		g.conn = nil
+		g.connected.Store(false)
 		g.mu.Unlock()
 		conn.Close()
 	}()
@@ -245,8 +239,8 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 	id := map[string]any{
 		"op": 2,
 		"d": map[string]any{
-			"token":    bearer,
-			"intents":  0,
+			"token":   bearer,
+			"intents": 0,
 			"properties": map[string]string{
 				"os":      "linux",
 				"browser": "homelabRPC",
@@ -255,7 +249,7 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 			"compress": false,
 		},
 	}
-	if err := conn.WriteJSON(id); err != nil {
+	if err := writeFrame(conn, id); err != nil {
 		return fmt.Errorf("identify: %w", err)
 	}
 	g.log.Info("gateway: identify sent, waiting for ready")
@@ -281,16 +275,21 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 			case <-t.C:
 				hbMu.Lock()
 				missedAcks++
+				missed := missedAcks
 				seq := lastSeq
 				hbMu.Unlock()
 				payload := map[string]any{"op": 1, "d": seq}
 				if g.debug {
-					g.log.Debug("gateway: heartbeat sent", "missed", missedAcks)
+					g.log.Debug("gateway: sending heartbeat", "missed", missed)
 				}
-				if err := conn.WriteJSON(payload); err != nil {
+				g.mu.Lock()
+				err := writeFrame(conn, payload)
+				g.mu.Unlock()
+				if err != nil {
+					conn.Close()
 					return
 				}
-				if missedAcks >= 3 {
+				if missed >= 3 {
 					g.log.Warn("gateway: heartbeat acks missed, reconnecting")
 					conn.Close()
 					return
@@ -346,14 +345,20 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 				if name == "" {
 					name = readyData.User.Username
 				}
+				g.mu.Lock()
+				g.conn = conn
+				var err error
+				if g.current != nil {
+					err = g.sendPresence(conn, g.current)
+				}
+				g.mu.Unlock()
+				if err != nil {
+					return fmt.Errorf("initial presence: %w", err)
+				}
 				g.userName.Store(name)
 				g.connected.Store(true)
+				g.setErr("")
 				g.log.Info("gateway: connected", "user", name)
-				if current != nil {
-					if err := g.sendPresence(conn, current); err != nil {
-						g.log.Warn("gateway: initial presence send failed", "error", err)
-					}
-				}
 			case "RESUMED":
 				g.log.Info("gateway: session resumed")
 			}
@@ -362,7 +367,12 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 			seq := lastSeq
 			missedAcks = 0
 			hbMu.Unlock()
-			conn.WriteJSON(map[string]any{"op": 1, "d": seq})
+			g.mu.Lock()
+			err := writeFrame(conn, map[string]any{"op": 1, "d": seq})
+			g.mu.Unlock()
+			if err != nil {
+				return fmt.Errorf("heartbeat: %w", err)
+			}
 		case 7: // reconnect
 			return errors.New("gateway: server requested reconnect")
 		case 9: // invalid session
@@ -378,7 +388,10 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 func (g *Gateway) sendPresence(conn *websocket.Conn, a *Activity) error {
 	activities := []any{}
 	if a != nil {
-		activities = []any{a}
+		activities = append(activities, struct {
+			*Activity
+			ApplicationID string `json:"application_id"`
+		}{Activity: a, ApplicationID: g.clientID})
 	}
 	payload := map[string]any{
 		"op": 3,
@@ -388,6 +401,19 @@ func (g *Gateway) sendPresence(conn *websocket.Conn, a *Activity) error {
 			"status":     "online",
 			"afk":        false,
 		},
+	}
+	if err := writeFrame(conn, payload); err != nil {
+		return err
+	}
+	if g.debug && a != nil {
+		g.log.Debug("gateway: presence sent", "has_artwork", a.Assets != nil, "timestamps", a.Timestamps)
+	}
+	return nil
+}
+
+func writeFrame(conn *websocket.Conn, payload any) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
 	}
 	return conn.WriteJSON(payload)
 }

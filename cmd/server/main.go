@@ -46,7 +46,7 @@ func main() {
 	jelly := sources.NewJellyfin(cfg, log)
 
 	go gw.Run(ctx)
-	go pollLoop(ctx, log, gw, jelly, cfg)
+	go pollLoop(ctx, log, oauth, gw, jelly, cfg)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -67,9 +67,11 @@ func main() {
 	}
 }
 
-func pollLoop(ctx context.Context, log *slog.Logger, gw *discord.Gateway, jelly *sources.Source, cfg *config.Config) {
+func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, cfg *config.Config) {
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()
+	var imageURL, imageAsset string
+	var retryImageAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -80,20 +82,36 @@ func pollLoop(ctx context.Context, log *slog.Logger, gw *discord.Gateway, jelly 
 				log.Warn("jellyfin poll", "error", err)
 				continue
 			}
-			gw.SetActivity(buildActivity(cfg.ActivityName, np))
+			if np == nil {
+				gw.SetActivity(nil)
+				continue
+			}
+			if np.ImageURL != imageURL {
+				imageURL, imageAsset = np.ImageURL, ""
+				retryImageAt = time.Time{}
+			}
+			if imageURL != "" && imageAsset == "" && time.Now().After(retryImageAt) {
+				imageCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				path, err := oauth.ResolveExternalAsset(imageCtx, imageURL)
+				cancel()
+				if err != nil {
+					log.Warn("discord cover art lookup failed", "error", err)
+					retryImageAt = time.Now().Add(time.Minute)
+				}
+				imageAsset = path
+			}
+			gw.SetActivity(buildActivity(cfg.ActivityName, np, imageAsset))
 		}
 	}
 }
 
-func buildActivity(name string, np *sources.NowPlaying) *discord.Activity {
-	if np == nil {
-		return nil
-	}
+func buildActivity(name string, np *sources.NowPlaying, imageAsset string) *discord.Activity {
 	a := &discord.Activity{
 		Name:         name,
 		ActivityType: discord.ActivityTypeWatching,
 		Details:      np.Title,
 		State:        np.State,
+		ImageURL:     np.ImageURL,
 	}
 	if np.MediaType == "Audio" || np.MediaType == "Music" {
 		a.ActivityType = discord.ActivityTypeListening
@@ -105,15 +123,15 @@ func buildActivity(name string, np *sources.NowPlaying) *discord.Activity {
 			a.State = "paused"
 		}
 	}
-	if !np.Start.IsZero() {
+	if !np.Paused && !np.Start.IsZero() {
 		ts := &discord.Timestamps{Start: np.Start.UnixMilli()}
 		if np.Duration > 0 {
 			ts.End = np.Start.Add(np.Duration).UnixMilli()
 		}
 		a.Timestamps = ts
 	}
-	if np.ImageURL != "" {
-		a.Assets = &discord.Assets{LargeImage: np.ImageURL, LargeText: np.Title}
+	if imageAsset != "" {
+		a.Assets = &discord.Assets{LargeImage: imageAsset, LargeText: np.Title}
 	}
 	return a
 }

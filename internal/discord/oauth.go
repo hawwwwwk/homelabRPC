@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -167,6 +168,46 @@ func (o *OAuth) fetchUser(ctx context.Context, accessToken string) (*discordUser
 		return nil, err
 	}
 	return &u, nil
+}
+
+// ResolveExternalAsset registers a public image URL with Discord's media proxy.
+// An empty result with no error means there is no linked account yet.
+func (o *OAuth) ResolveExternalAsset(ctx context.Context, imageURL string) (string, error) {
+	tok, err := o.Token(ctx)
+	if err != nil || tok == nil {
+		return "", err
+	}
+
+	body, err := json.Marshal(map[string][]string{"urls": {imageURL}})
+	if err != nil {
+		return "", err
+	}
+	endpoint := apiBase + "/applications/" + o.cfg.DiscordClientID + "/external-assets"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := o.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("discord external assets: %s", resp.Status)
+	}
+
+	var assets []struct {
+		Path string `json:"external_asset_path"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&assets); err != nil {
+		return "", fmt.Errorf("decode discord external asset: %w", err)
+	}
+	if len(assets) == 0 || !strings.HasPrefix(assets[0].Path, "external/") {
+		return "", fmt.Errorf("discord external assets: missing proxy path")
+	}
+	return "mp:" + assets[0].Path, nil
 }
 
 func (o *OAuth) postForm(ctx context.Context, form url.Values) (*tokenResponse, error) {
