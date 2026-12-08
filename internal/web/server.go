@@ -114,6 +114,11 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	cookie, err := r.Cookie("oauth_state")
 	if err != nil || cookie.Value == "" || cookie.Value != state {
+		have := "<none>"
+		if err == nil {
+			have = cookie.Value
+		}
+		s.log.Warn("oauth state mismatch", "got", state, "cookie", have)
 		http.Error(w, "bad or missing state, try linking again", http.StatusBadRequest)
 		return
 	}

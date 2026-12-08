@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,9 +52,10 @@ type frame struct {
 }
 
 type Gateway struct {
-	oauth *OAuth
-	log   *slog.Logger
-	debug bool
+	oauth    *OAuth
+	clientID string
+	log      *slog.Logger
+	debug    bool
 
 	mu      sync.Mutex
 	current *Activity
@@ -64,8 +66,8 @@ type Gateway struct {
 	userName  atomic.Value // string
 }
 
-func NewGateway(oauth *OAuth, debug bool, log *slog.Logger) *Gateway {
-	return &Gateway{oauth: oauth, log: log, debug: debug}
+func NewGateway(oauth *OAuth, clientID string, debug bool, log *slog.Logger) *Gateway {
+	return &Gateway{oauth: oauth, clientID: clientID, log: log, debug: debug}
 }
 
 // SetActivity updates the presence. nil clears it. Duplicate updates are skipped.
@@ -230,15 +232,25 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 		interval = 45 * time.Second
 	}
 
-	// identify with the oauth access token
+	// identify with the oauth access token (bearer-prefixed, no intents,
+	// device set to the app id — matches the social layer rpc requirements)
+	device := g.clientID
+	if device == "" {
+		device = "homelabRPC"
+	}
+	bearer := tok.AccessToken
+	if !strings.HasPrefix(bearer, "Bearer ") {
+		bearer = "Bearer " + bearer
+	}
 	id := map[string]any{
 		"op": 2,
 		"d": map[string]any{
-			"token": tok.AccessToken,
+			"token":    bearer,
+			"intents":  0,
 			"properties": map[string]string{
 				"os":      "linux",
 				"browser": "homelabRPC",
-				"device":  "homelabRPC",
+				"device":  device,
 			},
 			"compress": false,
 		},
@@ -292,14 +304,18 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 		_ = conn.SetReadDeadline(time.Now().Add(interval * 3))
 		var f frame
 		if err := conn.ReadJSON(&f); err != nil {
-			if websocket.IsCloseError(err,
-				websocket.CloseNormalClosure,
-				websocket.CloseGoingAway,
-			) {
-				return nil
-			}
-			if ce, ok := err.(*websocket.CloseError); ok && ce.Code == 4004 {
-				return errUnauthorized
+			if ce, ok := err.(*websocket.CloseError); ok {
+				g.log.Warn("gateway: connection closed", "code", ce.Code, "reason", string(ce.Text))
+				if websocket.IsCloseError(err,
+					websocket.CloseNormalClosure,
+					websocket.CloseGoingAway,
+				) {
+					return nil
+				}
+				if ce.Code == 4004 {
+					return errUnauthorized
+				}
+				return fmt.Errorf("read: %w", err)
 			}
 			return fmt.Errorf("read: %w", err)
 		}

@@ -42,7 +42,7 @@ func main() {
 	}
 
 	oauth := discord.NewOAuth(cfg, store, log)
-	gw := discord.NewGateway(oauth, cfg.Debug, log)
+	gw := discord.NewGateway(oauth, cfg.DiscordClientID, cfg.Debug, log)
 	jelly := sources.NewJellyfin(cfg, log)
 
 	go gw.Run(ctx)
