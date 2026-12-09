@@ -1,3 +1,5 @@
+this will be de-slopped soon i promise :sob:
+
 # homelabRPC
 
 Publishes your jellyfin activity as Discord rich presence on your own account.
@@ -15,16 +17,16 @@ episode info, and elapsed time. Plex support planned for later.
 
 ## setup
 
-### 1. create a discord application
+### 1. get the discord client secret
 
-1. go to <https://discord.com/developers/applications> → **New Application**
-2. under **Rich Presence → Social SDK**, fill out the form requesting
-   `sdk.social_layer_presence` scope. you need Discord to enable this for your
-   app before the presence part works.
-3. under **OAuth2 → General**:
-   - copy the **Client ID** and **Client Secret**
-   - add a redirect: `http://localhost:8097/auth/discord/callback`
-     (adjust if you expose the web ui differently)
+the discord application ships with the container (client id
+`1579962581974646997`), you just need its client secret:
+
+1. go to <https://discord.com/developers/applications> → open the **homelab rpc**
+   application
+2. under **OAuth2 → General**, copy the **Client Secret**
+3. make sure the redirect `http://localhost:8097/auth/discord/callback` is listed
+   (adjust if you expose the web ui differently)
 
 ### 2. get a jellyfin api key
 
@@ -34,7 +36,7 @@ jellyfin dashboard → **Advanced** → **API Keys** → add a new key.
 
 ```bash
 cp .env.example .env
-# fill in DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, JELLYFIN_URL, JELLYFIN_API_KEY
+# fill in DISCORD_CLIENT_SECRET, JELLYFIN_URL, JELLYFIN_API_KEY
 docker compose up -d --build
 ```
 
@@ -50,13 +52,18 @@ then open <http://localhost:8097> and hit **connect discord**.
 
 | env var | required | default | what |
 |---|---|---|---|
-| `DISCORD_CLIENT_ID` | yes | — | from the discord app |
-| `DISCORD_CLIENT_SECRET` | yes | — | from the discord app |
+| `DISCORD_CLIENT_SECRET` | yes | — | client secret of the shipped discord app |
 | `JELLYFIN_URL` | yes | — | jellyfin base url, no trailing slash |
 | `JELLYFIN_API_KEY` | yes | — | jellyfin api key |
+| `DISCORD_CLIENT_ID` | no | `1579962581974646997` | shipped app; override for your own |
 | `DISCORD_REDIRECT_URI` | no | `http://localhost:8097/auth/discord/callback` | must match the app's redirect |
 | `JELLYFIN_USERNAME` | no | (all users) | only track this jellyfin user |
-| `ACTIVITY_NAME` | no | `Jellyfin` | the activity title line |
+| `ACTIVITY_NAME` | no | (blank) | global override for every activity name; blank uses the per-source names |
+| `JELLYFIN_WATCHING_NAME` | no | `Jellyfin` | activity name while watching jellyfin video |
+| `JELLYFIN_LISTENING_NAME` | no | `Jellyfin` | activity name while listening to jellyfin audio |
+| `PLEX_WATCHING_NAME` | no | `Plex` | activity name while watching plex video (plex support planned) |
+| `PLEX_LISTENING_NAME` | no | `Plexamp` | activity name while listening to plex audio (plex support planned) |
+| `PAUSE_ICON_URL` | no | pause icon from this repo | public image url shown as the small image badge while paused |
 | `POLL_INTERVAL_SECONDS` | no | `5` | how often to check jellyfin |
 | `LISTEN_ADDR` | no | `:8097` | web ui listen address |
 | `DATA_DIR` | no | `/data` | where tokens.json lives |
@@ -64,8 +71,9 @@ then open <http://localhost:8097> and hit **connect discord**.
 
 ## caveats
 
-- the `sdk.social_layer_presence` scope requires Discord to approve your app via
-  the Social SDK form — without it, login works but presence won't.
+- the `sdk.social_layer_presence` scope requires Discord approval via the Social
+  SDK form; the shipped app already has this, but if you override with your own
+  application you'll need to request it.
 - presence is tied to your own account. it replaces your real client's presence
   while active.
 - tokens in `/data/tokens.json` are sensitive — the volume is local to your server.
