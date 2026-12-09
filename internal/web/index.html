@@ -88,10 +88,10 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    color: var(--discord-online);
+    color: var(--discord-muted);
     font-size: 13px;
   }
-  .discord-member-status svg { flex: none; }
+  .discord-member-status svg { flex: none; color: var(--discord-online); }
   .discord-card {
     padding: 10px;
     border: 1px solid #303037;
@@ -157,8 +157,9 @@
     background: #e2e2e2;
     border-radius: 2px;
   }
-  /* little breathing room between stacked bars */
-  details > details > summary { margin-top: .4rem; }
+  /* little breathing room between stacked sections (nested details live
+     inside a .has-space wrapper, not directly under the parent details) */
+  details details { margin-top: .6rem; }
   /* 7.css parks the triangle outside an inline summary; bring it inside */
   details > summary::before { right: auto; left: .2em; }
   details > summary:hover { background: #d8d8d8; }
@@ -281,7 +282,7 @@
               <div id="activity-member-name" class="discord-member-name discord-truncate"></div>
               <div id="activity-member-status" class="discord-member-status" hidden>
                 <svg id="activity-note" class="discord-note" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3v12.6a4 4 0 1 0 2 3.4V7l9 2v4.6a4 4 0 1 0 2 3.4V6L9 3Z"/></svg>
-                <svg id="activity-screen" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                <svg id="activity-screen" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2" fill="currentColor"/><path d="M8 21h8m-4-4v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                 <span id="activity-member-text" class="discord-truncate"></span>
               </div>
             </div>
@@ -373,7 +374,7 @@
                   <option value="pause">paused only</option>
                   <option value="playpause">play / pause</option>
                 </select>
-                <div class="hint">small badge on the corner of the cover art: always the jellyfin logo, only while paused, or a play icon while playing that swaps to the pause icon while paused</div>
+                <div class="hint">small badge on the corner of the cover art</div>
               </div>
               <div class="save-row">
                 <button id="jf-presence-save" type="button" class="default">save</button>
