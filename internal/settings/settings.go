@@ -43,6 +43,7 @@ type GeneralSettings struct {
 	ListenDetailsFormat *string `json:"listen_details_format,omitempty"`
 	ListenStateFormat   *string `json:"listen_state_format,omitempty"`
 	ListenArt           *string `json:"listen_art,omitempty"`
+	ListenHover         *string `json:"listen_hover,omitempty"`
 }
 
 // Apply overrides the given config with every non-empty setting, mirroring
@@ -101,6 +102,9 @@ func (g GeneralSettings) Apply(c *config.Config) {
 	}
 	if g.ListenArt != nil {
 		c.ListenArt = *g.ListenArt
+	}
+	if g.ListenHover != nil {
+		c.ListenHover = *g.ListenHover
 	}
 }
 

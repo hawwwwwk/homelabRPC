@@ -427,6 +427,64 @@ func TestHandleSettingsPresenceTogglesLive(t *testing.T) {
 	}
 }
 
+// TestHandleSettingsListenHoverLive checks that the listening hover preference
+// is persisted, applied to the running config, validated, and left alone by
+// saves that don't mention it.
+func TestHandleSettingsListenHoverLive(t *testing.T) {
+	cfg := &config.Config{
+		JellyfinURL:    "http://127.0.0.1:1",
+		JellyfinAPIKey: "test-key",
+		ListenHover:    "off",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oauth := discord.NewOAuth(cfg, store, slog.Default())
+	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	body := `{"listenHover":"album"}`
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	if got := cfg.ListenHoverMode(); got != "album" {
+		t.Errorf("live hover mode = %q; want album", got)
+	}
+	got := prefs.Get()
+	if got.General.ListenHover == nil || *got.General.ListenHover != "album" {
+		t.Errorf("stored listenHover = %v; want pointer to album", got.General.ListenHover)
+	}
+
+	// an unrelated save leaves the preference alone
+	body = `{"jellyfinWatchingName":"Anime"}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	if got := cfg.ListenHoverMode(); got != "album" {
+		t.Errorf("live hover mode = %q; want still album", got)
+	}
+
+	// unknown modes are rejected and change nothing
+	body = `{"listenHover":"nope"}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d; want 400 for an unknown mode", rec.Code)
+	}
+	if got := cfg.ListenHoverMode(); got != "album" {
+		t.Errorf("live hover mode = %q; want untouched album after the rejected save", got)
+	}
+}
+
 // TestGeneralSettingsApply mirrors Load's url trimming and skips empty fields.
 func TestGeneralSettingsApply(t *testing.T) {
 	cfg := &config.Config{
@@ -438,6 +496,7 @@ func TestGeneralSettingsApply(t *testing.T) {
 	g := settings.GeneralSettings{
 		JellyfinURL: "http://ui.example/",
 		ShowPaused:  ptr(false),
+		ListenHover: ptr("title"),
 	}
 	g.Apply(cfg)
 	if cfg.JellyfinURL != "http://ui.example" {
@@ -451,6 +510,9 @@ func TestGeneralSettingsApply(t *testing.T) {
 	}
 	if cfg.ShowPaused {
 		t.Errorf("showPaused = %v; want false from stored setting", cfg.ShowPaused)
+	}
+	if cfg.ListenHover != "title" {
+		t.Errorf("listenHover = %q; want title from stored setting", cfg.ListenHover)
 	}
 }
 

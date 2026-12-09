@@ -69,6 +69,19 @@
     max-height: 160px;
     width: auto;
     height: auto;
+    display: block;
+  }
+  /* the preview shows the 1x1 crop discord renders: a clear square in the
+     middle with everything around it dimmed. js sizes the window to the
+     square side; the fat border is the dim, clipped by the frame */
+  .crop-frame { position: relative; display: inline-block; overflow: hidden; line-height: 0; }
+  .crop-window {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    border: 200px solid rgba(0, 0, 0, 0.45);
+    pointer-events: none;
   }
   .preview-note { margin-top: .25rem; font-size: .85em; }
   fieldset.general summary { font-weight: bold; }
@@ -265,8 +278,11 @@
                 </select>
               </div>
               <div class="art-preview">
-                <img id="art-preview-img" alt="artwork preview" src="/api/art-preview/{{.ArtPreference}}">
-                <div id="art-preview-note" class="preview-note">note: discord crops this to 1x1</div>
+                <div class="crop-frame">
+                  <img id="art-preview-img" alt="artwork preview" src="/api/art-preview/{{.ArtPreference}}">
+                  <div id="art-crop-window" class="crop-window" aria-hidden="true"></div>
+                </div>
+                <div id="art-preview-note" class="preview-note" style="display:none"></div>
               </div>
               <div class="save-row">
                 <button id="art-save" type="button" class="default">save</button>
@@ -309,13 +325,22 @@
                   <div class="legend-row"><code>{year}</code><span>release year</span></div>
                 </div>
               </div>
-              <div class="field">
+              <div class="field field-left">
                 <label for="cfg-jf-listen-art">listening artwork</label>
                 <select id="cfg-jf-listen-art">
                   <option value="album">album art</option>
                   <option value="artist">artist photo</option>
                 </select>
-                <div class="hint">artist photo needs artist images in your jellyfin library</div>
+                <div class="hint" id="cfg-jf-listen-art-hint" style="display:none">please note that artist photos are pretty sparse with the default jellyfin metadata provider. if an artist has no photo, the album art is used instead</div>
+              </div>
+              <div class="field field-left">
+                <label for="cfg-jf-hover">cover hover &amp; third line</label>
+                <select id="cfg-jf-hover">
+                  <option value="off">off</option>
+                  <option value="title">track name</option>
+                  <option value="album">album name</option>
+                </select>
+                <div class="hint">discord uses one field for the cover hover and the third line on listening cards, so they always come as a pair. the third line may repeat your details or sub-line if the template already includes it</div>
               </div>
               <div class="save-row">
                 <button id="jf-listen-save" type="button" class="default">save</button>
@@ -479,16 +504,28 @@
   const artPrefSel = $("art-pref");
   const artPreviewImg = $("art-preview-img");
   const artPreviewNote = $("art-preview-note");
-  const previewNoteText = "note: discord crops this to 1x1";
+  const artCropWindow = $("art-crop-window");
+  // size the crop window to the 1x1 square in the middle of the sample
+  const fitCropWindow = () => {
+    const r = artPreviewImg.getBoundingClientRect();
+    const side = Math.min(r.width, r.height);
+    artCropWindow.style.width = side + "px";
+    artCropWindow.style.height = side + "px";
+  };
+  artPreviewImg.addEventListener("load", fitCropWindow);
+  if (artPreviewImg.complete) fitCropWindow();
   artPrefSel.addEventListener("change", () => {
     const pref = artPrefSel.value;
-    artPreviewNote.textContent = previewNoteText;
+    artPreviewNote.style.display = "none";
     artPreviewImg.style.display = "";
+    artCropWindow.style.display = "";
     artPreviewImg.src = "/api/art-preview/" + pref;
   });
   artPreviewImg.addEventListener("error", () => {
     artPreviewImg.style.display = "none";
+    artCropWindow.style.display = "none";
     artPreviewNote.textContent = "preview unavailable";
+    artPreviewNote.style.display = "";
   });
 
   const showMsg = (el, txt, ok) => {
@@ -554,7 +591,14 @@
     listenDetailsFormat: fmtVal("cfg-jf-listen-details", defaults.listenDetailsFormat),
     listenStateFormat: fmtVal("cfg-jf-listen-state", defaults.listenStateFormat),
     listenArt: $("cfg-jf-listen-art").value,
+    listenHover: $("cfg-jf-hover").value,
   }));
+  // the artist photo caveat only applies when artist mode is selected
+  const updateArtHint = () => {
+    $("cfg-jf-listen-art-hint").style.display = $("cfg-jf-listen-art").value === "artist" ? "" : "none";
+  };
+  $("cfg-jf-listen-art").addEventListener("change", updateArtHint);
+  updateArtHint();
   bindNameSave("plex-watch-save", "plex-watch-msg", "cfg-plex-watch-name", "plexWatchingName");
   bindNameSave("plex-listen-save", "plex-listen-msg", "cfg-plex-listen-name", "plexListeningName");
 
@@ -655,6 +699,8 @@
     $("cfg-jf-listen-details").value = c.listenDetailsFormat || defaults.listenDetailsFormat || "";
     $("cfg-jf-listen-state").value = c.listenStateFormat || defaults.listenStateFormat || "";
     $("cfg-jf-listen-art").value = c.listenArt || "album";
+    updateArtHint();
+    $("cfg-jf-hover").value = c.listenHover || "off";
     $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
   }
   loadConfig();

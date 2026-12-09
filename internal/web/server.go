@@ -176,6 +176,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		ListenDetailsFormat   *string `json:"listenDetailsFormat"`
 		ListenStateFormat     *string `json:"listenStateFormat"`
 		ListenArt             *string `json:"listenArt"`
+		ListenHover           *string `json:"listenHover"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -237,6 +238,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		merged.General.ListenArt = req.ListenArt
 	}
+	if req.ListenHover != nil {
+		if !sources.ValidListenHover(*req.ListenHover) {
+			http.Error(w, fmt.Sprintf("unknown listening hover mode %q", *req.ListenHover), http.StatusBadRequest)
+			return
+		}
+		merged.General.ListenHover = req.ListenHover
+	}
 	if err := s.settings.Set(merged); err != nil {
 		s.log.Error("save settings", "error", err)
 		http.Error(w, "could not save settings", http.StatusInternalServerError)
@@ -283,6 +291,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if req.ListenArt != nil {
 		s.cfg.SetListenArtMode(*req.ListenArt)
 	}
+	if req.ListenHover != nil {
+		s.cfg.SetListenHoverMode(*req.ListenHover)
+	}
 	if req.ArtPreference != "" {
 		// validated above so this cannot fail; applied only after the write
 		// succeeded to keep settings.json and the runtime in sync
@@ -317,6 +328,7 @@ type configView struct {
 	ListenDetailsFormat   string       `json:"listenDetailsFormat"`
 	ListenStateFormat     string       `json:"listenStateFormat"`
 	ListenArt             string       `json:"listenArt"`
+	ListenHover           string       `json:"listenHover"`
 	Defaults              defaultsview `json:"defaults"`
 }
 
@@ -358,6 +370,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		ListenDetailsFormat:   formats.ListenDetails,
 		ListenStateFormat:     formats.ListenState,
 		ListenArt:             s.cfg.ListenArtMode(),
+		ListenHover:           s.cfg.ListenHoverMode(),
 		Defaults: defaultsview{
 			DiscordRedirectURI:    config.DefaultRedirectURI(s.cfg.ListenAddr),
 			DiscordScopes:         config.DefaultScopes,

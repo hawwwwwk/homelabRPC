@@ -35,13 +35,14 @@ const (
 	DefaultScopes                = "openid sdk.social_layer_presence"
 	DefaultPollIntervalSeconds   = 5
 	DefaultListenArt             = "album"
+	DefaultListenHover           = "off"
 	// the web ui shows these as the default template text; saving them
 	// unchanged maps back to an empty template so media without the
 	// placeholders (e.g. movies) keep their empty default lines
 	DefaultWatchDetailsFormat  = "{title}"
 	DefaultWatchStateFormat    = "S{season}E{episode} | {episode_name}"
 	DefaultListenDetailsFormat = "{title}"
-	DefaultListenStateFormat   = "{artists}: {album}"
+	DefaultListenStateFormat   = "{artists} | {album}"
 )
 
 type Config struct {
@@ -84,6 +85,7 @@ type Config struct {
 	ListenDetailsFormat string
 	ListenStateFormat  string
 	ListenArt          string // "album" or "artist"
+	ListenHover        string // "off", "title" or "album": cover hover / third line on listening cards
 }
 
 // Formats holds the four presence line templates (empty = default behavior).
@@ -118,6 +120,7 @@ func Load() (*Config, error) {
 		ShowProgress:          envBool("SHOW_PROGRESS", true),
 		ShowPaused:            envBool("SHOW_PAUSED", true),
 		ListenArt:             env("LISTEN_ART", DefaultListenArt),
+		ListenHover:           env("LISTEN_HOVER", DefaultListenHover),
 	}
 	return c, nil
 }
@@ -193,6 +196,21 @@ func (c *Config) SetListenArtMode(mode string) {
 	c.fmtMu.Lock()
 	defer c.fmtMu.Unlock()
 	c.ListenArt = mode
+}
+
+// ListenHoverMode returns the listening hover / third line preference
+// ("off", "title" or "album").
+func (c *Config) ListenHoverMode() string {
+	c.fmtMu.RLock()
+	defer c.fmtMu.RUnlock()
+	return c.ListenHover
+}
+
+// SetListenHoverMode replaces the listening hover preference under the lock.
+func (c *Config) SetListenHoverMode(mode string) {
+	c.fmtMu.Lock()
+	defer c.fmtMu.Unlock()
+	c.ListenHover = mode
 }
 
 // DefaultRedirectURI builds the oauth callback url from the listen port, so

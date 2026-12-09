@@ -241,7 +241,7 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 	}
 
 	// identify with the oauth access token (bearer-prefixed, no intents,
-	// device set to the app id — matches the social layer rpc requirements)
+	// device set to the app id, matches the social layer rpc requirements)
 	device := g.clientID
 	if device == "" {
 		device = "homelabRPC"

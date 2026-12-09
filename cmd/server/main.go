@@ -118,6 +118,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 			}
 			showProgress, showPaused := cfg.Presence()
 			formats := cfg.Formats()
+			listenHover := cfg.ListenHoverMode()
 			if np.ImageURL != imageURL {
 				imageURL, imageAsset = np.ImageURL, ""
 				retryImageAt = time.Time{}
@@ -144,7 +145,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				}
 				pauseIcon = path
 			}
-			gw.SetActivity(buildActivity(activityName(cfg, np), np, imageAsset, pauseIcon, showProgress, showPaused, formats))
+			gw.SetActivity(buildActivity(activityName(cfg, np), np, imageAsset, pauseIcon, showProgress, showPaused, formats, listenHover))
 		}
 	}
 }
@@ -162,7 +163,7 @@ func activityName(cfg *config.Config, np *sources.NowPlaying) string {
 	return jellyfinWatching
 }
 
-func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon string, showProgress, showPaused bool, formats config.Formats) *discord.Activity {
+func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon string, showProgress, showPaused bool, formats config.Formats, listenHover string) *discord.Activity {
 	// paused with the paused indicator turned off: clear the presence instead
 	// of publishing a stale one (SetActivity(nil) does that)
 	if np.Paused && !showPaused {
@@ -218,7 +219,17 @@ func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon st
 	hasAssets := false
 	if imageAsset != "" {
 		assets.LargeImage = imageAsset
-		assets.LargeText = np.Title
+		// Discord renders large_text as the cover hover and, on listening
+		// cards, as a visible third line: one field, so the two always come
+		// as a pair and can't be set separately.
+		switch {
+		case !listening:
+			assets.LargeText = np.Title
+		case listenHover == "title":
+			assets.LargeText = np.Title
+		case listenHover == "album":
+			assets.LargeText = np.Album
+		}
 		hasAssets = true
 	}
 	if np.Paused && pauseIcon != "" {

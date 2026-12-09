@@ -3,7 +3,7 @@ this will be de-slopped soon i promise :sob:
 # homelabRPC
 
 Publishes your jellyfin activity as Discord rich presence on your own account.
-Runs entirely on your server as a docker container — no desktop client needed.
+Runs entirely on your server as a docker container, no desktop client needed.
 
 Movies and shows show up as **Watching**, music as **Listening**, with cover art,
 episode info, and elapsed time. Plex support planned for later.
@@ -52,9 +52,9 @@ then open <http://localhost:8097> and hit **connect discord**.
 
 | env var | required | default | what |
 |---|---|---|---|
-| `DISCORD_CLIENT_SECRET` | yes | — | client secret of the shipped discord app |
-| `JELLYFIN_URL` | yes | — | jellyfin base url, no trailing slash |
-| `JELLYFIN_API_KEY` | yes | — | jellyfin api key |
+| `DISCORD_CLIENT_SECRET` | yes | none | client secret of the shipped discord app |
+| `JELLYFIN_URL` | yes | none | jellyfin base url, no trailing slash |
+| `JELLYFIN_API_KEY` | yes | none | jellyfin api key |
 | `DISCORD_CLIENT_ID` | no | `1579962581974646997` | shipped app; override for your own |
 | `DISCORD_REDIRECT_URI` | no | `http://localhost:8097/auth/discord/callback` | must match the app's redirect |
 | `JELLYFIN_USERNAME` | no | (all users) | only track this jellyfin user |
@@ -67,6 +67,7 @@ then open <http://localhost:8097> and hit **connect discord**.
 | `SHOW_PROGRESS` | no | `1` | include the playback progress bar in the presence |
 | `SHOW_PAUSED` | no | `1` | keep the presence visible while paused; `0` clears it instead |
 | `LISTEN_ART` | no | `album` | listening artwork: `album` cover or `artist` photo (needs artist images in jellyfin) |
+| `LISTEN_HOVER` | no | `off` | cover hover / third line on listening cards: `off`, `title` or `album` (discord uses one field for both) |
 | `POLL_INTERVAL_SECONDS` | no | `5` | how often to check jellyfin |
 | `LISTEN_ADDR` | no | `:8097` | web ui listen address |
 | `DATA_DIR` | no | `/data` | where tokens.json lives |
@@ -79,7 +80,7 @@ then open <http://localhost:8097> and hit **connect discord**.
   application you'll need to request it.
 - presence is tied to your own account. it replaces your real client's presence
   while active.
-- tokens in `/data/tokens.json` are sensitive — the volume is local to your server.
+- tokens in `/data/tokens.json` are sensitive. the volume is local to your server.
 
 ## project layout
 

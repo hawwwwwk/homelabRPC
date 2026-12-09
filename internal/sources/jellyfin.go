@@ -48,15 +48,16 @@ type Source struct {
 	client *http.Client
 	log    *slog.Logger
 
-	mu           sync.Mutex
-	healthy      bool
-	lastSession  string
-	lastItem     string
-	lastPosition time.Duration
-	lastStart    time.Time
-	artPref      string
-	imgCache     map[string]string   // series id -> resolved "type|tag" key
-	artCache     map[string]artEntry // "series id|tag" -> padded png
+	mu             sync.Mutex
+	healthy        bool
+	lastSession    string
+	lastItem       string
+	lastPosition   time.Duration
+	lastStart      time.Time
+	artPref        string
+	imgCache       map[string]string   // series id -> resolved "type|tag" key
+	artCache       map[string]artEntry // "series id|tag" -> padded png
+	artistImgCache map[string]bool     // artist id -> has a primary image
 }
 
 // artPreferences maps a user-facing artwork preference to the jellyfin image
@@ -77,12 +78,13 @@ type artEntry struct {
 
 func NewJellyfin(cfg *config.Config, log *slog.Logger) *Source {
 	return &Source{
-		cfg:      cfg,
-		client:   &http.Client{Timeout: 10 * time.Second},
-		log:      log,
-		artPref:  defaultArtPreference,
-		imgCache: make(map[string]string),
-		artCache: make(map[string]artEntry),
+		cfg:            cfg,
+		client:         &http.Client{Timeout: 10 * time.Second},
+		log:            log,
+		artPref:        defaultArtPreference,
+		imgCache:       make(map[string]string),
+		artCache:       make(map[string]artEntry),
+		artistImgCache: make(map[string]bool),
 	}
 }
 
@@ -105,6 +107,12 @@ func ValidArtPreference(pref string) bool {
 // modes (album art or artist photo).
 func ValidListenArt(mode string) bool {
 	return mode == "album" || mode == "artist"
+}
+
+// ValidListenHover reports whether mode is one of the known listening hover
+// modes (off, track name or album name).
+func ValidListenHover(mode string) bool {
+	return mode == "off" || mode == "title" || mode == "album"
 }
 
 // SetArtPreference switches the artwork preference and drops the resolved
@@ -300,11 +308,16 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 // client-side crop does not mangle it.
 func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 	fallback := fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ID)
-	// music can show the artist photo instead of the album cover; fall back
-	// to the album art when jellyfin doesn't report an artist id
+	// music can show the artist photo instead of the album cover; many
+	// artists have no photo uploaded though, so verify the image exists and
+	// fall back to the album art when it doesn't
 	if it.Type == "Audio" && s.cfg.ListenArtMode() == "artist" &&
 		len(it.ArtistItems) > 0 && it.ArtistItems[0].ID != "" {
-		return fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ArtistItems[0].ID)
+		artistURL := fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ArtistItems[0].ID)
+		if s.artistHasImage(ctx, it.ArtistItems[0].ID) {
+			return artistURL
+		}
+		return fallback
 	}
 	if it.Type != "Episode" || it.SeriesId == "" {
 		return fallback
@@ -339,6 +352,48 @@ func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 		s.mu.Unlock()
 	}
 	return result
+}
+
+// artistHasImage reports whether the artist item has a primary image. The
+// result is cached per artist; a 404 is cached as "no photo" but transport
+// or server errors are not, so the next poll retries them.
+func (s *Source) artistHasImage(ctx context.Context, artistID string) bool {
+	s.mu.Lock()
+	cached, ok := s.artistImgCache[artistID]
+	s.mu.Unlock()
+	if ok {
+		return cached
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, artistID), nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", `MediaBrowser Token="`+s.cfg.JellyfinAPIKey+`"`)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+
+	var has bool
+	switch resp.StatusCode {
+	case http.StatusOK:
+		has = true
+	case http.StatusNotFound:
+		has = false
+	default:
+		return false // transient: don't cache, retry next poll
+	}
+	s.mu.Lock()
+	if len(s.artistImgCache) >= 64 {
+		s.artistImgCache = make(map[string]bool)
+	}
+	s.artistImgCache[artistID] = has
+	s.mu.Unlock()
+	return has
 }
 
 // artworkURL builds the url discord should fetch for a series artwork entry
@@ -609,9 +664,11 @@ func stateLine(it item) string {
 			return ep
 		}
 	case "Audio":
+		// artist plus album on one line; album dropped when the item
+		// doesn't report one so we don't end with a dangling bullet
 		if len(it.Artists) > 0 {
 			if it.Album != "" {
-				return strings.Join(it.Artists, ", ") + ": " + it.Album
+				return strings.Join(it.Artists, ", ") + " | " + it.Album
 			}
 			return strings.Join(it.Artists, ", ")
 		}
