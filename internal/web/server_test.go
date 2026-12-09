@@ -373,14 +373,71 @@ func TestHandleSettingsSavesNamesLive(t *testing.T) {
 	}
 }
 
+// TestHandleSettingsPresenceTogglesLive checks that the presence toggles are
+// persisted and applied to the running config, including an explicit false,
+// and that omitting them leaves the current values alone.
+func TestHandleSettingsPresenceTogglesLive(t *testing.T) {
+	cfg := &config.Config{
+		JellyfinURL:    "http://127.0.0.1:1",
+		JellyfinAPIKey: "test-key",
+		ShowProgress:   true,
+		ShowPaused:     true,
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oauth := discord.NewOAuth(cfg, store, slog.Default())
+	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	// turn both off
+	body := `{"showProgress":false,"showPaused":false}`
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	showProgress, showPaused := cfg.Presence()
+	if showProgress || showPaused {
+		t.Errorf("live toggles = %v/%v; want false/false", showProgress, showPaused)
+	}
+	got := prefs.Get()
+	if got.General.ShowProgress == nil || *got.General.ShowProgress {
+		t.Errorf("stored showProgress = %v; want pointer to false", got.General.ShowProgress)
+	}
+	if got.General.ShowPaused == nil || *got.General.ShowPaused {
+		t.Errorf("stored showPaused = %v; want pointer to false", got.General.ShowPaused)
+	}
+
+	// name-only save: toggles must survive untouched
+	body = `{"jellyfinWatchingName":"Anime"}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	showProgress, showPaused = cfg.Presence()
+	if showProgress || showPaused {
+		t.Errorf("live toggles = %v/%v; want still false/false", showProgress, showPaused)
+	}
+}
+
 // TestGeneralSettingsApply mirrors Load's url trimming and skips empty fields.
 func TestGeneralSettingsApply(t *testing.T) {
 	cfg := &config.Config{
 		JellyfinURL:  "http://env.example/",
 		ActivityName: "Jellyfin",
+		ShowProgress: true,
+		ShowPaused:   true,
 	}
 	g := settings.GeneralSettings{
 		JellyfinURL: "http://ui.example/",
+		ShowPaused:  ptr(false),
 	}
 	g.Apply(cfg)
 	if cfg.JellyfinURL != "http://ui.example" {
@@ -389,4 +446,12 @@ func TestGeneralSettingsApply(t *testing.T) {
 	if cfg.ActivityName != "Jellyfin" {
 		t.Errorf("activityName = %q; want untouched Jellyfin", cfg.ActivityName)
 	}
+	if !cfg.ShowProgress {
+		t.Errorf("showProgress = %v; want untouched true (nil setting)", cfg.ShowProgress)
+	}
+	if cfg.ShowPaused {
+		t.Errorf("showPaused = %v; want false from stored setting", cfg.ShowPaused)
+	}
 }
+
+func ptr[T any](v T) *T { return &v }

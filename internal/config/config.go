@@ -59,6 +59,12 @@ type Config struct {
 	PublicArtURL          string // public base url of this server, for padded artwork
 	PollInterval          time.Duration
 	Debug                 bool
+
+	// toggleMu guards the two presence toggles below: the web ui rewrites
+	// them at runtime while the poll loop reads them, same deal as nameMu.
+	toggleMu      sync.RWMutex
+	ShowProgress  bool // include playback timestamps in the presence
+	ShowPaused    bool // keep publishing presence while paused
 }
 
 func Load() (*Config, error) {
@@ -82,6 +88,8 @@ func Load() (*Config, error) {
 		PublicArtURL:          strings.TrimRight(os.Getenv("PUBLIC_ART_URL"), "/"),
 		PollInterval:          time.Duration(envInt("POLL_INTERVAL_SECONDS", DefaultPollIntervalSeconds)) * time.Second,
 		Debug:                 env("DISCORD_DEBUG", "0") == "1",
+		ShowProgress:          envBool("SHOW_PROGRESS", true),
+		ShowPaused:            envBool("SHOW_PAUSED", true),
 	}
 	return c, nil
 }
@@ -104,6 +112,23 @@ func (c *Config) SetActivityNames(jellyfinWatching, jellyfinListening, plexWatch
 	c.JellyfinListeningName = jellyfinListening
 	c.PlexWatchingName = plexWatching
 	c.PlexListeningName = plexListening
+}
+
+// Presence returns the two presence toggles (progress timestamps and the
+// paused indicator). The web ui can rewrite them at runtime while the poll
+// loop reads them, so callers go through here instead of touching the fields.
+func (c *Config) Presence() (showProgress, showPaused bool) {
+	c.toggleMu.RLock()
+	defer c.toggleMu.RUnlock()
+	return c.ShowProgress, c.ShowPaused
+}
+
+// SetPresence replaces the two presence toggles under the config lock.
+func (c *Config) SetPresence(showProgress, showPaused bool) {
+	c.toggleMu.Lock()
+	defer c.toggleMu.Unlock()
+	c.ShowProgress = showProgress
+	c.ShowPaused = showPaused
 }
 
 // DefaultRedirectURI builds the oauth callback url from the listen port, so
@@ -156,4 +181,19 @@ func envInt(key string, def int) int {
 		}
 	}
 	return def
+}
+
+// envBool parses "1"/"true"/"yes"/"on" as true and everything else as false,
+// falling back to def when the variable is unset.
+func envBool(key string, def bool) bool {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }

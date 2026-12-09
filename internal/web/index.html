@@ -95,7 +95,8 @@
   .reset-btn::before, .reset-btn::after { display: none; } /* no 7.css overlay */
   .reset-btn:hover { color: #000; }
   .hint { font-size: .85em; color: #555; }
-  #general-msg { text-align: center; margin-top: .5rem; }
+  #general-msg, #jf-conn-msg, #jf-presence-msg { text-align: center; margin-top: .5rem; }
+  .field label:has(input[type="checkbox"]) { display: flex; gap: .4rem; align-items: center; }
   .save-hint { text-align: center; color: #c0392b; }
 </style>
 </head>
@@ -144,6 +145,47 @@
             <span id="jf-dot" class="dot {{.JfState}}" aria-hidden="true"></span>
             <span id="jf-text">{{if eq .JfState "ok"}}reachable{{else if eq .JfState "warn"}}checking...{{else}}unreachable{{end}}</span>
           </div>
+          <details id="jf-conn-details">
+            <summary>connection</summary>
+            <div class="has-space">
+              <div class="field">
+                <label for="cfg-jellyfin-url">jellyfin url</label>
+                <input id="cfg-jellyfin-url" type="text" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="cfg-jellyfin-api-key">jellyfin api key</label>
+                <input id="cfg-jellyfin-api-key" type="password" autocomplete="new-password">
+                <div class="hint" id="cfg-jellyfin-api-key-hint"></div>
+              </div>
+              <div class="field">
+                <label for="cfg-jellyfin-username">jellyfin username</label>
+                <input id="cfg-jellyfin-username" type="text" autocomplete="off" spellcheck="false">
+                <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
+              </div>
+              <div class="save-row">
+                <button id="jf-conn-save" type="button" class="default">save</button>
+              </div>
+              <div id="jf-conn-msg" style="display:none"></div>
+              <div class="hint save-hint">saving restarts the server, blank api key keeps the current one</div>
+            </div>
+          </details>
+          <details id="jf-presence-details">
+            <summary>presence</summary>
+            <div class="has-space">
+              <div class="field">
+                <label for="cfg-jf-show-progress"><input id="cfg-jf-show-progress" type="checkbox"> show playback progress</label>
+                <div class="hint">adds the elapsed time bar to the presence card</div>
+              </div>
+              <div class="field">
+                <label for="cfg-jf-show-paused"><input id="cfg-jf-show-paused" type="checkbox"> show paused activity</label>
+                <div class="hint">when off, pausing clears the presence instead of showing "(paused)"</div>
+              </div>
+              <div class="save-row">
+                <button id="jf-presence-save" type="button" class="default">save</button>
+              </div>
+              <div id="jf-presence-msg" style="display:none"></div>
+            </div>
+          </details>
           <details id="jf-watch-details" open>
             <summary>watching</summary>
             <div class="has-space">
@@ -245,20 +287,6 @@
               <input id="cfg-activity-name" type="text" autocomplete="off" spellcheck="false">
             </div>
             <div class="hint">leave blank to use the per-source names in the jellyfin and plex sections</div>
-          </div>
-          <div class="field">
-            <label for="cfg-jellyfin-url">jellyfin url</label>
-            <input id="cfg-jellyfin-url" type="text" autocomplete="off" spellcheck="false">
-          </div>
-          <div class="field">
-            <label for="cfg-jellyfin-api-key">jellyfin api key</label>
-            <input id="cfg-jellyfin-api-key" type="password" autocomplete="new-password">
-            <div class="hint" id="cfg-jellyfin-api-key-hint"></div>
-          </div>
-          <div class="field">
-            <label for="cfg-jellyfin-username">jellyfin username</label>
-            <input id="cfg-jellyfin-username" type="text" autocomplete="off" spellcheck="false">
-            <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
           </div>
           <div class="field">
             <label for="cfg-poll-interval">poll interval (seconds)</label>
@@ -424,6 +452,68 @@
   bindNameSave("plex-watch-save", "plex-watch-msg", "cfg-plex-watch-name", "plexWatchingName");
   bindNameSave("plex-listen-save", "plex-listen-msg", "cfg-plex-listen-name", "plexListeningName");
 
+  // presence toggles: booleans go through /api/settings and apply live,
+  // an unchecked box is a real value so both are always sent
+  $("jf-presence-save").addEventListener("click", async () => {
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          showProgress: $("cfg-jf-show-progress").checked,
+          showPaused: $("cfg-jf-show-paused").checked,
+        }),
+      });
+      if (!r.ok) {
+        showMsg($("jf-presence-msg"), await r.text(), false);
+        return;
+      }
+      showMsg($("jf-presence-msg"), "saved!", true);
+      poll();
+    } catch (e) {
+      showMsg($("jf-presence-msg"), "could not save, server unreachable", false);
+    }
+  });
+
+  // saving general-level config restarts the server; poll until it's back
+  async function waitRestart(msgEl) {
+    showMsg(msgEl, "saved, restarting server...", true);
+    for (let i = 0; i < 60; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      try {
+        await fetch("/api/status", {cache: "no-store"});
+        location.reload();
+        return;
+      } catch (e) { /* still restarting */ }
+    }
+    showMsg(msgEl, "server still restarting, reload manually", false);
+  }
+
+  // jellyfin connection fields live in the jellyfin section now, but still
+  // save through /api/config (env-level values, restart required)
+  $("jf-conn-save").addEventListener("click", async () => {
+    const body = {
+      jellyfinUrl: $("cfg-jellyfin-url").value.trim(),
+      jellyfinApiKey: $("cfg-jellyfin-api-key").value,
+      jellyfinUsername: $("cfg-jellyfin-username").value.trim(),
+    };
+    try {
+      const r = await fetch("/api/config", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) {
+        showMsg($("jf-conn-msg"), await r.text(), false);
+        return;
+      }
+    } catch (e) {
+      showMsg($("jf-conn-msg"), "could not save, server unreachable", false);
+      return;
+    }
+    waitRestart($("jf-conn-msg"));
+  });
+
   // config is loaded once on page open because the name fields live in the
   // source sections (open by default), secrets are never sent by the server
   // so their inputs stay empty
@@ -450,6 +540,8 @@
     $("cfg-jellyfin-url").value = c.jellyfinUrl || "";
     $("cfg-jellyfin-username").value = c.jellyfinUsername || "";
     $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
+    $("cfg-jf-show-progress").checked = !!c.showProgress;
+    $("cfg-jf-show-paused").checked = !!c.showPaused;
     $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
   }
   loadConfig();
@@ -483,9 +575,6 @@
       discordRedirectUri: $("cfg-redirect-uri").value.trim(),
       discordScopes: $("cfg-scopes").value.trim(),
       activityName: $("cfg-activity-name").value.trim(),
-      jellyfinUrl: $("cfg-jellyfin-url").value.trim(),
-      jellyfinApiKey: $("cfg-jellyfin-api-key").value,
-      jellyfinUsername: $("cfg-jellyfin-username").value.trim(),
     };
     const pi = $("cfg-poll-interval").value.trim();
     if (pi !== "") body.pollIntervalSeconds = parseInt(pi, 10);
@@ -503,17 +592,7 @@
       showMsg(generalMsg, "could not save, server unreachable", false);
       return;
     }
-    showMsg(generalMsg, "saved, restarting server...", true);
-    // the server shuts itself down after saving, wait for it to come back
-    for (let i = 0; i < 60; i++) {
-      await new Promise((res) => setTimeout(res, 1000));
-      try {
-        await fetch("/api/status", {cache: "no-store"});
-        location.reload();
-        return;
-      } catch (e) { /* still restarting */ }
-    }
-    showMsg(generalMsg, "server still restarting, reload manually", false);
+    waitRestart(generalMsg);
   });
 </script>
 </body>

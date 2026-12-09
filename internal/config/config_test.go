@@ -61,3 +61,27 @@ func TestLoadRedirectFollowsListenAddr(t *testing.T) {
 		t.Errorf("redirect = %q; want port 1234 in callback", c.DiscordRedirectURI)
 	}
 }
+
+func TestPresenceTogglesDefaultOn(t *testing.T) {
+	os.Unsetenv("SHOW_PROGRESS")
+	os.Unsetenv("SHOW_PAUSED")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.ShowProgress || !c.ShowPaused {
+		t.Errorf("showProgress = %v, showPaused = %v; want both true by default", c.ShowProgress, c.ShowPaused)
+	}
+}
+
+func TestPresenceTogglesEnvOverride(t *testing.T) {
+	t.Setenv("SHOW_PROGRESS", "0")
+	t.Setenv("SHOW_PAUSED", "false")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ShowProgress || c.ShowPaused {
+		t.Errorf("showProgress = %v, showPaused = %v; want both false", c.ShowProgress, c.ShowPaused)
+	}
+}

@@ -32,6 +32,10 @@ type GeneralSettings struct {
 	JellyfinAPIKey        string `json:"jellyfin_api_key,omitempty"`
 	JellyfinUsername      string `json:"jellyfin_username,omitempty"`
 	PollIntervalSeconds   int    `json:"poll_interval_seconds,omitempty"`
+	// pointers so an explicit false survives the json round-trip; nil means
+	// "not set", which keeps the shipped default (on)
+	ShowProgress *bool `json:"show_progress,omitempty"`
+	ShowPaused   *bool `json:"show_paused,omitempty"`
 }
 
 // Apply overrides the given config with every non-empty setting, mirroring
@@ -69,6 +73,12 @@ func (g GeneralSettings) Apply(c *config.Config) {
 	}
 	if g.PollIntervalSeconds > 0 {
 		c.PollInterval = time.Duration(g.PollIntervalSeconds) * time.Second
+	}
+	if g.ShowProgress != nil {
+		c.ShowProgress = *g.ShowProgress
+	}
+	if g.ShowPaused != nil {
+		c.ShowPaused = *g.ShowPaused
 	}
 }
 

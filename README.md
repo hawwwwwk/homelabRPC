@@ -64,6 +64,8 @@ then open <http://localhost:8097> and hit **connect discord**.
 | `PLEX_WATCHING_NAME` | no | `Plex` | activity name while watching plex video (plex support planned) |
 | `PLEX_LISTENING_NAME` | no | `Plexamp` | activity name while listening to plex audio (plex support planned) |
 | `PAUSE_ICON_URL` | no | pause icon from this repo | public image url shown as the small image badge while paused |
+| `SHOW_PROGRESS` | no | `1` | include the playback progress bar in the presence |
+| `SHOW_PAUSED` | no | `1` | keep the presence visible while paused; `0` clears it instead |
 | `POLL_INTERVAL_SECONDS` | no | `5` | how often to check jellyfin |
 | `LISTEN_ADDR` | no | `:8097` | web ui listen address |
 | `DATA_DIR` | no | `/data` | where tokens.json lives |

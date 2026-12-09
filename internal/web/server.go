@@ -158,9 +158,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSettings updates user preferences that apply live: the artwork
-// preference and the per-source activity names. These don't need a restart,
-// so they're merged into settings.json and applied to the running config in
-// place. Blank/omitted name fields keep their current value.
+// preference, the per-source activity names, and the presence toggles. These
+// don't need a restart, so they're merged into settings.json and applied to
+// the running config in place. Blank/omitted name fields keep their current
+// value; toggles are only touched when included in the request.
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ArtPreference         string  `json:"artPreference"`
@@ -168,6 +169,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		JellyfinListeningName *string `json:"jellyfinListeningName"`
 		PlexWatchingName      *string `json:"plexWatchingName"`
 		PlexListeningName     *string `json:"plexListeningName"`
+		ShowProgress          *bool   `json:"showProgress"`
+		ShowPaused            *bool   `json:"showPaused"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -200,6 +203,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			*c.dst = *c.src
 		}
 	}
+	// toggles use pointer semantics instead: an included field sets them
+	// as-is (false is a valid value), an omitted one keeps the stored setting
+	if req.ShowProgress != nil {
+		merged.General.ShowProgress = req.ShowProgress
+	}
+	if req.ShowPaused != nil {
+		merged.General.ShowPaused = req.ShowPaused
+	}
 	if err := s.settings.Set(merged); err != nil {
 		s.log.Error("save settings", "error", err)
 		http.Error(w, "could not save settings", http.StatusInternalServerError)
@@ -221,6 +232,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		plexListening = *req.PlexListeningName
 	}
 	s.cfg.SetActivityNames(jellyfinWatching, jellyfinListening, plexWatching, plexListening)
+	showProgress, showPaused := s.cfg.Presence()
+	if req.ShowProgress != nil {
+		showProgress = *req.ShowProgress
+	}
+	if req.ShowPaused != nil {
+		showPaused = *req.ShowPaused
+	}
+	s.cfg.SetPresence(showProgress, showPaused)
 	if req.ArtPreference != "" {
 		// validated above so this cannot fail; applied only after the write
 		// succeeded to keep settings.json and the runtime in sync
@@ -248,6 +267,8 @@ type configView struct {
 	JellyfinUsername      string       `json:"jellyfinUsername"`
 	PollIntervalSeconds   int          `json:"pollIntervalSeconds"`
 	JellyfinAPIKey        bool         `json:"jellyfinApiKeySet"`
+	ShowProgress          bool         `json:"showProgress"`
+	ShowPaused            bool         `json:"showPaused"`
 	Defaults              defaultsview `json:"defaults"`
 }
 
@@ -264,6 +285,7 @@ type defaultsview struct {
 
 func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 	jellyfinWatching, jellyfinListening, plexWatching, plexListening := s.cfg.ActivityNames()
+	showProgress, showPaused := s.cfg.Presence()
 	v := configView{
 		DiscordRedirectURI:    s.cfg.DiscordRedirectURI,
 		DiscordScopes:         s.cfg.DiscordScopes,
@@ -276,6 +298,8 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		JellyfinUsername:      s.cfg.JellyfinUsername,
 		PollIntervalSeconds:   int(s.cfg.PollInterval.Seconds()),
 		JellyfinAPIKey:        s.cfg.JellyfinAPIKey != "",
+		ShowProgress:          showProgress,
+		ShowPaused:            showPaused,
 		Defaults: defaultsview{
 			DiscordRedirectURI:    config.DefaultRedirectURI(s.cfg.ListenAddr),
 			DiscordScopes:         config.DefaultScopes,

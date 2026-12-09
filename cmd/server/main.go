@@ -114,6 +114,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				gw.SetActivity(nil)
 				continue
 			}
+			showProgress, showPaused := cfg.Presence()
 			if np.ImageURL != imageURL {
 				imageURL, imageAsset = np.ImageURL, ""
 				retryImageAt = time.Time{}
@@ -140,7 +141,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				}
 				pauseIcon = path
 			}
-			gw.SetActivity(buildActivity(activityName(cfg, np), np, imageAsset, pauseIcon))
+			gw.SetActivity(buildActivity(activityName(cfg, np), np, imageAsset, pauseIcon, showProgress, showPaused))
 		}
 	}
 }
@@ -158,7 +159,12 @@ func activityName(cfg *config.Config, np *sources.NowPlaying) string {
 	return jellyfinWatching
 }
 
-func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon string) *discord.Activity {
+func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon string, showProgress, showPaused bool) *discord.Activity {
+	// paused with the paused indicator turned off: clear the presence instead
+	// of publishing a stale one (SetActivity(nil) does that)
+	if np.Paused && !showPaused {
+		return nil
+	}
 	a := &discord.Activity{
 		Name:         name,
 		ActivityType: discord.ActivityTypeWatching,
@@ -173,9 +179,11 @@ func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon st
 		a.Details += " (paused)"
 		// freeze the progress bar at zero (00:00 / 00:00) instead of dropping
 		// timestamps entirely, so paused tracks don't show a ticking counter
-		now := time.Now().UnixMilli()
-		a.Timestamps = &discord.Timestamps{Start: now, End: now}
-	} else if !np.Start.IsZero() {
+		if showProgress {
+			now := time.Now().UnixMilli()
+			a.Timestamps = &discord.Timestamps{Start: now, End: now}
+		}
+	} else if showProgress && !np.Start.IsZero() {
 		ts := &discord.Timestamps{Start: np.Start.UnixMilli()}
 		if np.Duration > 0 {
 			ts.End = np.Start.Add(np.Duration).UnixMilli()

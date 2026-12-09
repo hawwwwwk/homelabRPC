@@ -19,7 +19,7 @@ func TestBuildActivityPausedHasZeroedTimestamps(t *testing.T) {
 		MediaType: "Episode",
 	}
 	before := time.Now().UnixMilli()
-	a := buildActivity("Jellyfin", np, "", "")
+	a := buildActivity("Jellyfin", np, "", "", true, true)
 	after := time.Now().UnixMilli()
 	b, _ := json.Marshal(a)
 	t.Logf("paused activity json: %s", b)
@@ -50,7 +50,7 @@ func TestBuildActivityPausedHasZeroedTimestamps(t *testing.T) {
 func TestBuildActivityPausedSmallImage(t *testing.T) {
 	const iconURL = "https://example.com/pause.png"
 	np := &sources.NowPlaying{Title: "Some Show", Paused: true, MediaType: "Episode"}
-	a := buildActivity("Jellyfin", np, "mp:external/cover", iconURL)
+	a := buildActivity("Jellyfin", np, "mp:external/cover", iconURL, true, true)
 	if a.Assets == nil {
 		t.Fatal("assets = nil; want cover + pause badge")
 	}
@@ -65,9 +65,43 @@ func TestBuildActivityPausedSmallImage(t *testing.T) {
 	}
 	// an unpaused activity never gets the badge, even with an icon configured
 	np.Paused = false
-	a = buildActivity("Jellyfin", np, "mp:external/cover", iconURL)
+	a = buildActivity("Jellyfin", np, "mp:external/cover", iconURL, true, true)
 	if a.Assets != nil && a.Assets.SmallImage != "" {
 		t.Errorf("small image = %q; want none while playing", a.Assets.SmallImage)
+	}
+}
+
+// TestBuildActivityPausedToggleOff checks that a paused item with the paused
+// indicator turned off clears the presence instead of publishing it.
+func TestBuildActivityPausedToggleOff(t *testing.T) {
+	np := &sources.NowPlaying{Title: "Some Show", Paused: true, MediaType: "Episode"}
+	if a := buildActivity("Jellyfin", np, "mp:external/cover", "icon", true, false); a != nil {
+		t.Errorf("activity = %+v; want nil (paused hidden)", a)
+	}
+	// unpaused items are unaffected by the toggle
+	np.Paused = false
+	if a := buildActivity("Jellyfin", np, "", "", true, false); a == nil {
+		t.Error("activity = nil; want the unpaused item still published")
+	}
+}
+
+// TestBuildActivityProgressToggleOff checks that turning the progress toggle
+// off drops the timestamps entirely, both playing and paused.
+func TestBuildActivityProgressToggleOff(t *testing.T) {
+	np := &sources.NowPlaying{
+		Title:     "Some Show",
+		MediaType: "Episode",
+		Duration:  23 * time.Minute,
+		Start:     time.Now().Add(-3 * time.Minute),
+	}
+	if a := buildActivity("Jellyfin", np, "", "", false, true); a.Timestamps != nil {
+		t.Errorf("timestamps = %+v; want none while playing with progress off", a.Timestamps)
+	}
+	np.Paused = true
+	if a := buildActivity("Jellyfin", np, "", "", false, true); a.Timestamps != nil {
+		t.Errorf("timestamps = %+v; want none while paused with progress off", a.Timestamps)
+	} else if a.Details != "Some Show (paused)" {
+		t.Errorf("details = %q; want the paused suffix kept", a.Details)
 	}
 }
 

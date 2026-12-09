@@ -13,6 +13,9 @@ services:
       JELLYFIN_API_KEY: ${JELLYFIN_API_KEY}
       # optional: public/lan base url of this server, enables padded square artwork
       PUBLIC_ART_URL: ${PUBLIC_ART_URL:-}
+      # optional presence toggles, both on by default
+      # SHOW_PROGRESS: "1"
+      # SHOW_PAUSED: "1"
       # optional, uncomment to override defaults
       # JELLYFIN_USERNAME: your-jellyfin-username
       # ACTIVITY_NAME: Jellyfin
