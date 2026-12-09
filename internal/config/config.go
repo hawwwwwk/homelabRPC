@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,14 +37,18 @@ const (
 )
 
 type Config struct {
-	ListenAddr            string
-	DataDir               string
-	DiscordClientID       string
-	DiscordClientSecret   string
-	DiscordRedirectURI    string
-	DiscordScopes         string
-	PauseIconURL          string // public image shown as the small image while paused
-	ActivityName          string
+	ListenAddr          string
+	DataDir             string
+	DiscordClientID     string
+	DiscordClientSecret string
+	DiscordRedirectURI  string
+	DiscordScopes       string
+	PauseIconURL        string // public image shown as the small image while paused
+	ActivityName        string
+	// nameMu guards the four per-source activity-name overrides below: the web
+	// ui rewrites them at runtime while the poll loop and status handlers read
+	// them, so plain field access would be a data race.
+	nameMu                sync.RWMutex
 	JellyfinWatchingName  string
 	JellyfinListeningName string
 	PlexWatchingName      string
@@ -79,6 +84,26 @@ func Load() (*Config, error) {
 		Debug:                 env("DISCORD_DEBUG", "0") == "1",
 	}
 	return c, nil
+}
+
+// ActivityNames returns the four per-source activity-name overrides. The web
+// ui rewrites them at runtime while the poll loop reads them, so callers go
+// through here instead of touching the fields directly.
+func (c *Config) ActivityNames() (jellyfinWatching, jellyfinListening, plexWatching, plexListening string) {
+	c.nameMu.RLock()
+	defer c.nameMu.RUnlock()
+	return c.JellyfinWatchingName, c.JellyfinListeningName, c.PlexWatchingName, c.PlexListeningName
+}
+
+// SetActivityNames replaces the four per-source activity-name overrides under
+// the config lock.
+func (c *Config) SetActivityNames(jellyfinWatching, jellyfinListening, plexWatching, plexListening string) {
+	c.nameMu.Lock()
+	defer c.nameMu.Unlock()
+	c.JellyfinWatchingName = jellyfinWatching
+	c.JellyfinListeningName = jellyfinListening
+	c.PlexWatchingName = plexWatching
+	c.PlexListeningName = plexListening
 }
 
 // DefaultRedirectURI builds the oauth callback url from the listen port, so

@@ -149,11 +149,13 @@ func activityName(cfg *config.Config, np *sources.NowPlaying) string {
 	if cfg.ActivityName != "" {
 		return cfg.ActivityName
 	}
+	// read under the config lock: the web ui can rewrite these at runtime
+	jellyfinWatching, jellyfinListening, _, _ := cfg.ActivityNames()
 	listening := np.MediaType == "Audio" || np.MediaType == "Music"
 	if listening {
-		return cfg.JellyfinListeningName
+		return jellyfinListening
 	}
-	return cfg.JellyfinWatchingName
+	return jellyfinWatching
 }
 
 func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon string) *discord.Activity {

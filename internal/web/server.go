@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
@@ -107,7 +108,8 @@ func (s *Server) statusData(ctx context.Context) viewData {
 	// set, otherwise the jellyfin watching name that videos fall back to
 	name := s.cfg.ActivityName
 	if name == "" {
-		name = s.cfg.JellyfinWatchingName
+		jellyfinWatching, _, _, _ := s.cfg.ActivityNames()
+		name = jellyfinWatching
 	}
 	d := viewData{
 		JellyfinOK:    s.jelly.Healthy(),
@@ -175,27 +177,27 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	// fields this request didn't mention
 	merged := s.settings.Get()
 	if req.ArtPreference != "" {
-		if err := s.jelly.SetArtPreference(req.ArtPreference); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if !sources.ValidArtPreference(req.ArtPreference) {
+			http.Error(w, fmt.Sprintf("unknown artwork preference %q", req.ArtPreference), http.StatusBadRequest)
 			return
 		}
 		merged.ArtPreference = req.ArtPreference
 	}
-	// stage each name override (blank = keep); live-apply only after the save
-	// succeeds so a failed write never leaves cfg ahead of settings.json
-	changes := []struct {
-		stored *string
-		live   *string
-		src    *string
+	// stage each name override into the stored settings (blank = keep); the
+	// running config is only updated after the save succeeds, so a failed
+	// write never leaves cfg ahead of settings.json
+	staged := []struct {
+		dst *string
+		src *string
 	}{
-		{&merged.General.JellyfinWatchingName, &s.cfg.JellyfinWatchingName, req.JellyfinWatchingName},
-		{&merged.General.JellyfinListeningName, &s.cfg.JellyfinListeningName, req.JellyfinListeningName},
-		{&merged.General.PlexWatchingName, &s.cfg.PlexWatchingName, req.PlexWatchingName},
-		{&merged.General.PlexListeningName, &s.cfg.PlexListeningName, req.PlexListeningName},
+		{&merged.General.JellyfinWatchingName, req.JellyfinWatchingName},
+		{&merged.General.JellyfinListeningName, req.JellyfinListeningName},
+		{&merged.General.PlexWatchingName, req.PlexWatchingName},
+		{&merged.General.PlexListeningName, req.PlexListeningName},
 	}
-	for _, c := range changes {
+	for _, c := range staged {
 		if c.src != nil && *c.src != "" {
-			*c.stored = *c.src
+			*c.dst = *c.src
 		}
 	}
 	if err := s.settings.Set(merged); err != nil {
@@ -203,9 +205,27 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save settings", http.StatusInternalServerError)
 		return
 	}
-	for _, c := range changes {
-		if c.src != nil && *c.src != "" {
-			*c.live = *c.src
+	// save succeeded: apply the runtime changes. names go through the config
+	// lock so the poll loop never reads a half-applied value
+	jellyfinWatching, jellyfinListening, plexWatching, plexListening := s.cfg.ActivityNames()
+	if req.JellyfinWatchingName != nil && *req.JellyfinWatchingName != "" {
+		jellyfinWatching = *req.JellyfinWatchingName
+	}
+	if req.JellyfinListeningName != nil && *req.JellyfinListeningName != "" {
+		jellyfinListening = *req.JellyfinListeningName
+	}
+	if req.PlexWatchingName != nil && *req.PlexWatchingName != "" {
+		plexWatching = *req.PlexWatchingName
+	}
+	if req.PlexListeningName != nil && *req.PlexListeningName != "" {
+		plexListening = *req.PlexListeningName
+	}
+	s.cfg.SetActivityNames(jellyfinWatching, jellyfinListening, plexWatching, plexListening)
+	if req.ArtPreference != "" {
+		// validated above so this cannot fail; applied only after the write
+		// succeeded to keep settings.json and the runtime in sync
+		if err := s.jelly.SetArtPreference(req.ArtPreference); err != nil {
+			s.log.Warn("art preference saved but not applied", "error", err)
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -243,14 +263,15 @@ type defaultsview struct {
 }
 
 func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
+	jellyfinWatching, jellyfinListening, plexWatching, plexListening := s.cfg.ActivityNames()
 	v := configView{
 		DiscordRedirectURI:    s.cfg.DiscordRedirectURI,
 		DiscordScopes:         s.cfg.DiscordScopes,
 		ActivityName:          s.cfg.ActivityName,
-		JellyfinWatchingName:  s.cfg.JellyfinWatchingName,
-		JellyfinListeningName: s.cfg.JellyfinListeningName,
-		PlexWatchingName:      s.cfg.PlexWatchingName,
-		PlexListeningName:     s.cfg.PlexListeningName,
+		JellyfinWatchingName:  jellyfinWatching,
+		JellyfinListeningName: jellyfinListening,
+		PlexWatchingName:      plexWatching,
+		PlexListeningName:     plexListening,
 		JellyfinURL:           s.cfg.JellyfinURL,
 		JellyfinUsername:      s.cfg.JellyfinUsername,
 		PollIntervalSeconds:   int(s.cfg.PollInterval.Seconds()),

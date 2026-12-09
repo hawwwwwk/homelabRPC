@@ -162,6 +162,52 @@ func TestSetArtPreferenceClearsCacheAndReorders(t *testing.T) {
 	}
 }
 
+// TestPollSeriesWithNoImagesCachesCleanMiss covers the series-genuinely-has-no-
+// artwork path: it must resolve to the episode fallback and cache that as a
+// miss, so later polls don't build a broken empty-type/empty-tag image url.
+func TestPollSeriesWithNoImagesCachesCleanMiss(t *testing.T) {
+	var imageLookups int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions":
+			json.NewEncoder(w).Encode([]session{{
+				ID: "session",
+				NowPlayingItem: item{
+					ID:         "episode",
+					Type:       "Episode",
+					SeriesId:   "nose",
+					SeriesName: "No Images",
+				},
+			}})
+		case "/Items/nose/Images":
+			imageLookups++
+			json.NewEncoder(w).Encode([]itemImage{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	source := NewJellyfin(&config.Config{JellyfinURL: server.URL, JellyfinAPIKey: "test-key"}, slog.Default())
+
+	want := server.URL + "/Items/episode/Images/Primary?maxWidth=512"
+	for i := 1; i <= 2; i++ {
+		np, err := source.Poll(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if np == nil {
+			t.Fatal("expected a now playing item")
+		}
+		if np.ImageURL != want {
+			t.Fatalf("poll %d: image URL = %q; want %q", i, np.ImageURL, want)
+		}
+	}
+	// the miss is cached, so only the first poll hit the images endpoint
+	if imageLookups != 1 {
+		t.Errorf("image lookups = %d; want 1", imageLookups)
+	}
+}
+
 // TestPollUsernameFilterAcceptsBothShapes covers the user filter against both
 // the flat UserName string newer jellyfin sends and the legacy User.Name
 // object: matching either counts, a non-match is skipped.

@@ -359,7 +359,7 @@
   const artPrefSel = $("art-pref");
   const artPreviewImg = $("art-preview-img");
   const artPreviewNote = $("art-preview-note");
-  const previewNoteText = "note: will be cropped to 1x1 for discord";
+  const previewNoteText = "note: discord crops this to 1x1";
   artPrefSel.addEventListener("change", () => {
     const pref = artPrefSel.value;
     artPreviewNote.textContent = previewNoteText;
@@ -471,8 +471,8 @@
         case "cfg-plex-watch-name": input.value = defaults.plexWatchingName || ""; break;
         case "cfg-plex-listen-name": input.value = defaults.plexListeningName || ""; break;
         case "cfg-poll-interval": input.value = defaults.pollIntervalSeconds || ""; break;
-        case "cfg-redirect-uri": input.value = defaults.redirectUri || ""; break;
-        case "cfg-scopes": input.value = defaults.scopes || ""; break;
+        case "cfg-redirect-uri": input.value = defaults.discordRedirectUri || ""; break;
+        case "cfg-scopes": input.value = defaults.discordScopes || ""; break;
       }
       input.focus();
     });

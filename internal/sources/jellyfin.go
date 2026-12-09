@@ -277,6 +277,9 @@ func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 		if len(s.imgCache) >= 64 {
 			s.imgCache = make(map[string]string, 64)
 		}
+		if key == "|" {
+			key = "" // cache the miss so the next poll falls back cleanly
+		}
 		s.imgCache[it.SeriesId] = key
 		s.mu.Unlock()
 	}
