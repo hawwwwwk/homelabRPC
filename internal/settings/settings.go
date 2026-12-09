@@ -1,0 +1,110 @@
+// Package settings stores user-editable preferences that survive restarts.
+package settings
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hawwwwwk/homelabRPC/internal/config"
+)
+
+type Settings struct {
+	ArtPreference string          `json:"art_preference"`
+	General       GeneralSettings `json:"general,omitempty"`
+}
+
+// GeneralSettings holds overrides for values that normally come from env
+// vars. Empty fields mean "use the env value", so saving through the web UI
+// never wipes configuration the user didn't touch.
+type GeneralSettings struct {
+	DiscordRedirectURI    string `json:"discord_redirect_uri,omitempty"`
+	DiscordScopes         string `json:"discord_scopes,omitempty"`
+	ActivityName          string `json:"activity_name,omitempty"`
+	JellyfinWatchingName  string `json:"jellyfin_watching_name,omitempty"`
+	JellyfinListeningName string `json:"jellyfin_listening_name,omitempty"`
+	PlexWatchingName      string `json:"plex_watching_name,omitempty"`
+	PlexListeningName     string `json:"plex_listening_name,omitempty"`
+	JellyfinURL           string `json:"jellyfin_url,omitempty"`
+	JellyfinAPIKey        string `json:"jellyfin_api_key,omitempty"`
+	JellyfinUsername      string `json:"jellyfin_username,omitempty"`
+	PollIntervalSeconds   int    `json:"poll_interval_seconds,omitempty"`
+}
+
+// Apply overrides the given config with every non-empty setting, mirroring
+// the trailing-slash trimming Load does for URLs.
+func (g GeneralSettings) Apply(c *config.Config) {
+	if g.DiscordRedirectURI != "" {
+		c.DiscordRedirectURI = g.DiscordRedirectURI
+	}
+	if g.DiscordScopes != "" {
+		c.DiscordScopes = g.DiscordScopes
+	}
+	if g.ActivityName != "" {
+		c.ActivityName = g.ActivityName
+	}
+	if g.JellyfinWatchingName != "" {
+		c.JellyfinWatchingName = g.JellyfinWatchingName
+	}
+	if g.JellyfinListeningName != "" {
+		c.JellyfinListeningName = g.JellyfinListeningName
+	}
+	if g.PlexWatchingName != "" {
+		c.PlexWatchingName = g.PlexWatchingName
+	}
+	if g.PlexListeningName != "" {
+		c.PlexListeningName = g.PlexListeningName
+	}
+	if g.JellyfinURL != "" {
+		c.JellyfinURL = strings.TrimRight(g.JellyfinURL, "/")
+	}
+	if g.JellyfinAPIKey != "" {
+		c.JellyfinAPIKey = g.JellyfinAPIKey
+	}
+	if g.JellyfinUsername != "" {
+		c.JellyfinUsername = g.JellyfinUsername
+	}
+	if g.PollIntervalSeconds > 0 {
+		c.PollInterval = time.Duration(g.PollIntervalSeconds) * time.Second
+	}
+}
+
+type Store struct {
+	path string
+	mu   sync.Mutex
+	s    Settings
+}
+
+func New(dir string) (*Store, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	st := &Store{path: filepath.Join(dir, "settings.json")}
+	if data, err := os.ReadFile(st.path); err == nil {
+		var s Settings
+		if json.Unmarshal(data, &s) == nil {
+			st.s = s
+		}
+	}
+	return st, nil
+}
+
+func (st *Store) Get() Settings {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.s
+}
+
+func (st *Store) Set(s Settings) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	st.s = s
+	return os.WriteFile(st.path, data, 0o600)
+}
