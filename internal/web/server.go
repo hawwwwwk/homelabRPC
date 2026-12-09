@@ -7,12 +7,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"html/template"
+	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 	"github.com/hawwwwwk/homelabRPC/internal/discord"
+	"github.com/hawwwwwk/homelabRPC/internal/settings"
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 )
 
@@ -20,20 +23,31 @@ import (
 var pages embed.FS
 
 type Server struct {
-	cfg   *config.Config
-	oauth *discord.OAuth
-	gw    *discord.Gateway
-	jelly *sources.Source
-	log   *slog.Logger
-	tmpl  *template.Template
+	cfg      *config.Config
+	oauth    *discord.OAuth
+	gw       *discord.Gateway
+	jelly    *sources.Source
+	settings *settings.Store
+	log      *slog.Logger
+	tmpl     *template.Template
+	// restart is invoked after saving general config. env-level values can't
+	// be hot-swapped safely, so main cancels the context and docker restarts
+	// the container with the new settings.json overrides applied.
+	restart func()
+	// startedAt is used to show "starting up" instead of red offline states
+	// while the gateway and jellyfin checks are still coming up.
+	startedAt time.Time
 }
 
-func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, log *slog.Logger) *Server {
+// OnRestart registers a callback fired after general config is saved.
+func (s *Server) OnRestart(fn func()) { s.restart = fn }
+
+func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, st *settings.Store, log *slog.Logger) *Server {
 	tmpl, err := template.ParseFS(pages, "index.html")
 	if err != nil {
 		panic(err)
 	}
-	return &Server{cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, log: log, tmpl: tmpl}
+	return &Server{cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, settings: st, log: log, tmpl: tmpl, startedAt: time.Now()}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -46,6 +60,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/discord/callback", s.handleCallback)
 	mux.HandleFunc("POST /auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("POST /api/settings", s.handleSettings)
+	mux.HandleFunc("GET /api/config", s.handleConfigGet)
+	mux.HandleFunc("POST /api/config", s.handleConfigPost)
+	mux.HandleFunc("GET /api/art-preview/{pref}", s.handleArtPreview)
+	mux.HandleFunc("GET /art/{id}", s.handleArt)
 	return mux
 }
 
@@ -56,16 +75,46 @@ type viewData struct {
 	LastError     string `json:"lastError"`
 	JellyfinOK    bool   `json:"jellyfinOK"`
 	JellyfinURL   string `json:"jellyfinURL"`
+	ArtPreference string `json:"artPreference"`
 	ActivityName  string `json:"activityName"`
 	ActivityLine  string `json:"activityLine"`
 	ActivityImage string `json:"activityImage"`
+	Version       string `json:"version"`
+	GwState       string `json:"gwState"`
+	JfState       string `json:"jfState"`
+}
+
+// startupGrace is how long after boot a disconnected status is treated as
+// "starting up" (orange) instead of genuinely broken (red).
+const startupGrace = 30 * time.Second
+
+// dotState maps a connection flag to an ok/warn/bad dot class. Within the
+// startup grace window, a not-yet-connected status is "warn" so the UI shows
+// "starting up..." instead of alarming red.
+func dotState(connected bool, uptime time.Duration) string {
+	switch {
+	case connected:
+		return "ok"
+	case uptime < startupGrace:
+		return "warn"
+	default:
+		return "bad"
+	}
 }
 
 func (s *Server) statusData(ctx context.Context) viewData {
+	// the status bar shows the name actually in use: the global override when
+	// set, otherwise the jellyfin watching name that videos fall back to
+	name := s.cfg.ActivityName
+	if name == "" {
+		name = s.cfg.JellyfinWatchingName
+	}
 	d := viewData{
-		JellyfinOK:   s.jelly.Healthy(),
-		JellyfinURL:  s.cfg.JellyfinURL,
-		ActivityName: s.cfg.ActivityName,
+		JellyfinOK:    s.jelly.Healthy(),
+		JellyfinURL:   s.cfg.JellyfinURL,
+		ArtPreference: s.jelly.ArtPreference(),
+		ActivityName:  name,
+		Version:       config.Version,
 	}
 	if t, err := s.oauth.Token(ctx); err == nil && t != nil {
 		d.Linked = true
@@ -76,12 +125,15 @@ func (s *Server) statusData(ctx context.Context) viewData {
 	}
 	d.GatewayUp = s.gw.Connected()
 	d.LastError = s.gw.LastError()
+	uptime := time.Since(s.startedAt)
+	d.GwState = dotState(d.GatewayUp, uptime)
+	d.JfState = dotState(d.JellyfinOK, uptime)
 	if a := s.gw.CurrentActivity(); a != nil {
 		kind := "Watching"
 		if a.ActivityType == discord.ActivityTypeListening {
 			kind = "Listening"
 		}
-		d.ActivityLine = kind + " · " + a.Details
+		d.ActivityLine = kind + ": " + a.Details
 		if a.State != "" {
 			d.ActivityLine += " (" + a.State + ")"
 		}
@@ -101,6 +153,179 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(s.statusData(r.Context()))
+}
+
+// handleSettings updates user preferences that apply live: the artwork
+// preference and the per-source activity names. These don't need a restart,
+// so they're merged into settings.json and applied to the running config in
+// place. Blank/omitted name fields keep their current value.
+func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ArtPreference         string  `json:"artPreference"`
+		JellyfinWatchingName  *string `json:"jellyfinWatchingName"`
+		JellyfinListeningName *string `json:"jellyfinListeningName"`
+		PlexWatchingName      *string `json:"plexWatchingName"`
+		PlexListeningName     *string `json:"plexListeningName"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	// merge into the stored settings so saving every setting doesn't wipe
+	// fields this request didn't mention
+	merged := s.settings.Get()
+	if req.ArtPreference != "" {
+		if err := s.jelly.SetArtPreference(req.ArtPreference); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		merged.ArtPreference = req.ArtPreference
+	}
+	// stage each name override (blank = keep); live-apply only after the save
+	// succeeds so a failed write never leaves cfg ahead of settings.json
+	changes := []struct {
+		stored *string
+		live   *string
+		src    *string
+	}{
+		{&merged.General.JellyfinWatchingName, &s.cfg.JellyfinWatchingName, req.JellyfinWatchingName},
+		{&merged.General.JellyfinListeningName, &s.cfg.JellyfinListeningName, req.JellyfinListeningName},
+		{&merged.General.PlexWatchingName, &s.cfg.PlexWatchingName, req.PlexWatchingName},
+		{&merged.General.PlexListeningName, &s.cfg.PlexListeningName, req.PlexListeningName},
+	}
+	for _, c := range changes {
+		if c.src != nil && *c.src != "" {
+			*c.stored = *c.src
+		}
+	}
+	if err := s.settings.Set(merged); err != nil {
+		s.log.Error("save settings", "error", err)
+		http.Error(w, "could not save settings", http.StatusInternalServerError)
+		return
+	}
+	for _, c := range changes {
+		if c.src != nil && *c.src != "" {
+			*c.live = *c.src
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(s.statusData(r.Context()))
+}
+
+// configView is what the general settings UI gets. Secret values are never
+// sent to the client, only whether one is configured. The nested defaults come
+// straight from the shipped config package so the UI's reset buttons never
+// hardcode values that can drift from the server.
+type configView struct {
+	DiscordRedirectURI    string       `json:"discordRedirectUri"`
+	DiscordScopes         string       `json:"discordScopes"`
+	ActivityName          string       `json:"activityName"`
+	JellyfinWatchingName  string       `json:"jellyfinWatchingName"`
+	JellyfinListeningName string       `json:"jellyfinListeningName"`
+	PlexWatchingName      string       `json:"plexWatchingName"`
+	PlexListeningName     string       `json:"plexListeningName"`
+	JellyfinURL           string       `json:"jellyfinUrl"`
+	JellyfinUsername      string       `json:"jellyfinUsername"`
+	PollIntervalSeconds   int          `json:"pollIntervalSeconds"`
+	JellyfinAPIKey        bool         `json:"jellyfinApiKeySet"`
+	Defaults              defaultsview `json:"defaults"`
+}
+
+type defaultsview struct {
+	DiscordRedirectURI    string `json:"discordRedirectUri"`
+	DiscordScopes         string `json:"discordScopes"`
+	ActivityName          string `json:"activityName"`
+	JellyfinWatchingName  string `json:"jellyfinWatchingName"`
+	JellyfinListeningName string `json:"jellyfinListeningName"`
+	PlexWatchingName      string `json:"plexWatchingName"`
+	PlexListeningName     string `json:"plexListeningName"`
+	PollIntervalSeconds   int    `json:"pollIntervalSeconds"`
+}
+
+func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
+	v := configView{
+		DiscordRedirectURI:    s.cfg.DiscordRedirectURI,
+		DiscordScopes:         s.cfg.DiscordScopes,
+		ActivityName:          s.cfg.ActivityName,
+		JellyfinWatchingName:  s.cfg.JellyfinWatchingName,
+		JellyfinListeningName: s.cfg.JellyfinListeningName,
+		PlexWatchingName:      s.cfg.PlexWatchingName,
+		PlexListeningName:     s.cfg.PlexListeningName,
+		JellyfinURL:           s.cfg.JellyfinURL,
+		JellyfinUsername:      s.cfg.JellyfinUsername,
+		PollIntervalSeconds:   int(s.cfg.PollInterval.Seconds()),
+		JellyfinAPIKey:        s.cfg.JellyfinAPIKey != "",
+		Defaults: defaultsview{
+			DiscordRedirectURI:    config.DefaultRedirectURI(s.cfg.ListenAddr),
+			DiscordScopes:         config.DefaultScopes,
+			ActivityName:          config.DefaultActivityName,
+			JellyfinWatchingName:  config.DefaultJellyfinWatchingName,
+			JellyfinListeningName: config.DefaultJellyfinListeningName,
+			PlexWatchingName:      config.DefaultPlexWatchingName,
+			PlexListeningName:     config.DefaultPlexListeningName,
+			PollIntervalSeconds:   config.DefaultPollIntervalSeconds,
+		},
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// handleConfigPost merges non-empty general settings into settings.json.
+// Blank fields mean "keep the current value", which is why secrets are never
+// echoed back to the client in the first place. After saving, the server
+// restarts so the new env-level values take effect.
+func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		DiscordRedirectURI  *string `json:"discordRedirectUri"`
+		DiscordScopes       *string `json:"discordScopes"`
+		ActivityName        *string `json:"activityName"`
+		JellyfinURL         *string `json:"jellyfinUrl"`
+		JellyfinAPIKey      *string `json:"jellyfinApiKey"`
+		JellyfinUsername    *string `json:"jellyfinUsername"`
+		PollIntervalSeconds *int    `json:"pollIntervalSeconds"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	if req.PollIntervalSeconds != nil && *req.PollIntervalSeconds < 0 {
+		http.Error(w, "poll interval must not be negative", http.StatusBadRequest)
+		return
+	}
+	merged := s.settings.Get()
+	assign := func(dst *string, src *string) {
+		if src != nil && *src != "" {
+			*dst = *src
+		}
+	}
+	assign(&merged.General.DiscordRedirectURI, req.DiscordRedirectURI)
+	assign(&merged.General.DiscordScopes, req.DiscordScopes)
+	assign(&merged.General.JellyfinURL, req.JellyfinURL)
+	assign(&merged.General.JellyfinAPIKey, req.JellyfinAPIKey)
+	// the global activity name and jellyfin username are fields where blank
+	// is a valid value (no override / no user filter), so an included field
+	// sets them as-is instead of treating blank as "keep"
+	if req.ActivityName != nil {
+		merged.General.ActivityName = *req.ActivityName
+	}
+	if req.JellyfinUsername != nil {
+		merged.General.JellyfinUsername = *req.JellyfinUsername
+	}
+	if req.PollIntervalSeconds != nil && *req.PollIntervalSeconds > 0 {
+		merged.General.PollIntervalSeconds = *req.PollIntervalSeconds
+	}
+	if err := s.settings.Set(merged); err != nil {
+		s.log.Error("save general settings", "error", err)
+		http.Error(w, "could not save settings", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "saved"})
+	if s.restart != nil {
+		s.log.Info("general settings saved, restarting")
+		go s.restart()
+	}
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -158,4 +383,56 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	s.oauth.Logout()
 	s.gw.SetActivity(nil)
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// handleArt serves series artwork padded onto a square transparent canvas.
+// This is public by design: discord fetches it unauthenticated when rendering
+// the presence card, same as it would fetch the jellyfin url directly.
+func (s *Server) handleArt(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !isSafeID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	data, ctype, err := s.jelly.SeriesArtworkPNG(r.Context(), id)
+	if err != nil {
+		s.log.Warn("art endpoint", "series", id, "error", err)
+		http.Error(w, "artwork unavailable", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "public, max-age=604800")
+	_, _ = w.Write(data)
+}
+
+// handleArtPreview serves a small sample image (pulled from the fixed sample
+// series) showing what the given artwork preference looks like, so the
+// settings UI can preview each option before saving.
+func (s *Server) handleArtPreview(w http.ResponseWriter, r *http.Request) {
+	pref := r.PathValue("pref")
+	if !sources.ValidArtPreference(pref) {
+		http.NotFound(w, r)
+		return
+	}
+	data, ctype, err := s.jelly.PreviewImage(r.Context(), pref)
+	if err != nil {
+		s.log.Warn("art preview", "pref", pref, "error", err)
+		http.Error(w, "preview unavailable", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "public, max-age=604800")
+	_, _ = w.Write(data)
+}
+
+func isSafeID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, c := range id {
+		if !strings.ContainsRune("0123456789abcdefABCDEF-", c) {
+			return false
+		}
+	}
+	return true
 }
