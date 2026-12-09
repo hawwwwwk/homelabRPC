@@ -1,0 +1,63 @@
+package config
+
+import (
+	"os"
+	"testing"
+)
+
+func TestDefaultDiscordClientIDShips(t *testing.T) {
+	os.Unsetenv("DISCORD_CLIENT_ID")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DiscordClientID != defaultDiscordClientID {
+		t.Errorf("clientID = %q; want shipped default %q", c.DiscordClientID, defaultDiscordClientID)
+	}
+}
+
+func TestEnvOverridesClientID(t *testing.T) {
+	t.Setenv("DISCORD_CLIENT_ID", "custom-id")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DiscordClientID != "custom-id" {
+		t.Errorf("clientID = %q; want custom-id", c.DiscordClientID)
+	}
+}
+
+func TestValidateSkipsClientID(t *testing.T) {
+	c := &Config{
+		DiscordClientSecret: "secret",
+		JellyfinURL:         "http://jellyfin.example",
+		JellyfinAPIKey:      "key",
+	}
+	if err := c.Validate(); err != nil {
+		t.Errorf("Validate() = %v; want nil (client id is not required)", err)
+	}
+}
+
+func TestDefaultRedirectURIUsesListenPort(t *testing.T) {
+	for _, tc := range []struct{ addr, want string }{
+		{":8097", "http://localhost:8097/auth/discord/callback"},
+		{"0.0.0.0:9999", "http://localhost:9999/auth/discord/callback"},
+		{":", "http://localhost:8097/auth/discord/callback"},
+	} {
+		if got := DefaultRedirectURI(tc.addr); got != tc.want {
+			t.Errorf("DefaultRedirectURI(%q) = %q; want %q", tc.addr, got, tc.want)
+		}
+	}
+}
+
+func TestLoadRedirectFollowsListenAddr(t *testing.T) {
+	t.Setenv("LISTEN_ADDR", ":1234")
+	os.Unsetenv("DISCORD_REDIRECT_URI")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DiscordRedirectURI != "http://localhost:1234/auth/discord/callback" {
+		t.Errorf("redirect = %q; want port 1234 in callback", c.DiscordRedirectURI)
+	}
+}

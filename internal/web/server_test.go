@@ -1,0 +1,392 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hawwwwwk/homelabRPC/internal/config"
+	"github.com/hawwwwwk/homelabRPC/internal/discord"
+	"github.com/hawwwwwk/homelabRPC/internal/settings"
+	"github.com/hawwwwwk/homelabRPC/internal/sources"
+	"github.com/hawwwwwk/homelabRPC/internal/tokens"
+)
+
+// TestHandleArtPadsToSquare serves a wide image and checks that the endpoint
+// returns a 1024x1024 transparent png with the image fitted inside.
+func TestHandleArtPadsToSquare(t *testing.T) {
+	var src bytes.Buffer
+	wide := image.NewRGBA(image.Rect(0, 0, 200, 50))
+	for x := range 200 {
+		for y := range 50 {
+			wide.Set(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 128, A: 255})
+		}
+	}
+	if err := png.Encode(&src, wide); err != nil {
+		t.Fatal(err)
+	}
+
+	jelly := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Items/deadbeef/Images":
+			json.NewEncoder(w).Encode([]map[string]string{
+				{"ImageType": "Primary", "ImageTag": "poster-tag"},
+			})
+		case "/Items/deadbeef/Images/Primary":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(src.Bytes())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer jelly.Close()
+
+	cfg := &config.Config{JellyfinURL: jelly.URL, JellyfinAPIKey: "test-key"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	req := httptest.NewRequest("GET", "/art/deadbeef?tag=poster-tag", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+		t.Errorf("content type = %q; want image/png", ct)
+	}
+	img, _, err := image.Decode(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode padded png: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 1024 {
+		t.Errorf("padded bounds = %dx%d; want 1024x1024", b.Dx(), b.Dy())
+	}
+	// corners must be transparent padding, image content must be centered
+	if c := img.At(0, 0); color.NRGBAModel.Convert(c).(color.NRGBA).A != 0 {
+		t.Errorf("corner alpha != 0 (want transparent padding)")
+	}
+	if c := img.At(512, 512); color.NRGBAModel.Convert(c).(color.NRGBA).A != 255 {
+		t.Errorf("center alpha != 255 (want image content)")
+	}
+}
+
+func TestHandleArtRejectsBadIDs(t *testing.T) {
+	cfg := &config.Config{JellyfinURL: "http://127.0.0.1:1", JellyfinAPIKey: "test-key"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	for _, id := range []string{"abc!", "%2e%2e", "not-an-uuid", "abcdef00-1234567890abcdef00000000000000000000000000000000000000000000000000"} {
+		req := httptest.NewRequest("GET", "/art/"+id, nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("id %q: status = %d; want 404", id, rec.Code)
+		}
+	}
+}
+
+// previewJelly serves the fixed sample series used for artwork previews.
+func previewJelly(t *testing.T) *httptest.Server {
+	t.Helper()
+	jelly := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/Items/a401166244eb55a0f2b156956e6df66d/Images":
+			json.NewEncoder(w).Encode([]map[string]string{
+				{"ImageType": "Primary", "ImageTag": "poster-tag"},
+				{"ImageType": "Banner", "ImageTag": "banner-tag"},
+			})
+		case "/Items/a401166244eb55a0f2b156956e6df66d/Images/Primary":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("preview-png"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(jelly.Close)
+	return jelly
+}
+
+func TestHandleArtPreview(t *testing.T) {
+	cfg := &config.Config{JellyfinURL: previewJelly(t).URL, JellyfinAPIKey: "test-key"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/art-preview/poster", nil))
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+		t.Errorf("content type = %q; want image/png", ct)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc == "" {
+		t.Error("cache-control header missing")
+	}
+	if rec.Body.String() != "preview-png" {
+		t.Errorf("body = %q; want preview-png", rec.Body.String())
+	}
+}
+
+func TestHandleArtPreviewRejectsUnknownPreference(t *testing.T) {
+	cfg := &config.Config{JellyfinURL: "http://127.0.0.1:1", JellyfinAPIKey: "test-key"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/art-preview/nope", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d; want 404", rec.Code)
+	}
+}
+
+func TestDotStateStartupGrace(t *testing.T) {
+	if got := dotState(true, time.Hour); got != "ok" {
+		t.Errorf("connected = %q; want ok", got)
+	}
+	if got := dotState(false, time.Second); got != "warn" {
+		t.Errorf("fresh boot = %q; want warn", got)
+	}
+	if got := dotState(false, startupGrace+time.Second); got != "bad" {
+		t.Errorf("stale boot = %q; want bad", got)
+	}
+}
+
+func TestHandleConfigGetNeverSendsSecrets(t *testing.T) {
+	cfg := &config.Config{
+		DiscordClientSecret: "super-secret",
+		JellyfinURL:         "http://jellyfin.example",
+		JellyfinAPIKey:      "jelly-secret",
+		ActivityName:        "Jellyfin",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "super-secret") || strings.Contains(rec.Body.String(), "jelly-secret") {
+		t.Errorf("secret value leaked in response: %s", rec.Body.String())
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if !v.JellyfinAPIKey {
+		t.Errorf("jellyfinApiKeySet = %v; want true", v.JellyfinAPIKey)
+	}
+	if v.ActivityName != "Jellyfin" {
+		t.Errorf("activityName = %q; want Jellyfin", v.ActivityName)
+	}
+}
+
+func TestHandleConfigGetServesDefaults(t *testing.T) {
+	cfg := &config.Config{ListenAddr: ":8097"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Defaults.ActivityName != config.DefaultActivityName {
+		t.Errorf("defaults.activityName = %q; want %q", v.Defaults.ActivityName, config.DefaultActivityName)
+	}
+	if v.Defaults.DiscordScopes != config.DefaultScopes {
+		t.Errorf("defaults.discordScopes = %q; want %q", v.Defaults.DiscordScopes, config.DefaultScopes)
+	}
+	if v.Defaults.PollIntervalSeconds != config.DefaultPollIntervalSeconds {
+		t.Errorf("defaults.pollIntervalSeconds = %d; want %d", v.Defaults.PollIntervalSeconds, config.DefaultPollIntervalSeconds)
+	}
+	if v.Defaults.DiscordRedirectURI != config.DefaultRedirectURI(":8097") {
+		t.Errorf("defaults.discordRedirectUri = %q; want %q", v.Defaults.DiscordRedirectURI, config.DefaultRedirectURI(":8097"))
+	}
+}
+
+// TestHandleConfigPostMerge checks that saving merges into stored settings and
+// that blank fields leave existing overrides untouched.
+func TestHandleConfigPostMerge(t *testing.T) {
+	cfg := &config.Config{ActivityName: "Jellyfin"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// start with an existing override that the request won't mention
+	start := prefs.Get()
+	start.General.JellyfinURL = "http://old.example"
+	if err := prefs.Set(start); err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan struct{}, 1)
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv.OnRestart(func() { restarted <- struct{}{} })
+
+	body := `{"activityName":"Anime","jellyfinUrl":"http://new.example","jellyfinApiKey":""}`
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+
+	got := prefs.Get().General
+	if got.ActivityName != "Anime" {
+		t.Errorf("activityName = %q; want Anime", got.ActivityName)
+	}
+	if got.JellyfinURL != "http://new.example" {
+		t.Errorf("jellyfinUrl = %q; want http://new.example", got.JellyfinURL)
+	}
+	if got.JellyfinAPIKey != "" {
+		t.Errorf("apiKey override = %q; want empty (blank keeps current)", got.JellyfinAPIKey)
+	}
+	select {
+	case <-restarted:
+	case <-time.After(2 * time.Second):
+		t.Error("restart callback not fired after save")
+	}
+}
+
+// TestHandleConfigPostBlankClears checks that blank activity name and username
+// clear their stored overrides, since blank is a valid value for both (no
+// global override / no user filter).
+func TestHandleConfigPostBlankClears(t *testing.T) {
+	cfg := &config.Config{ActivityName: "Jellyfin"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := prefs.Get()
+	start.General.ActivityName = "poop"
+	start.General.JellyfinUsername = "ethan"
+	if err := prefs.Set(start); err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan struct{}, 1)
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv.OnRestart(func() { restarted <- struct{}{} })
+
+	body := `{"activityName":"","jellyfinUsername":""}`
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	got := prefs.Get().General
+	if got.ActivityName != "" {
+		t.Errorf("activityName = %q; want empty (blank clears)", got.ActivityName)
+	}
+	if got.JellyfinUsername != "" {
+		t.Errorf("jellyfinUsername = %q; want empty (blank clears)", got.JellyfinUsername)
+	}
+	select {
+	case <-restarted:
+	case <-time.After(2 * time.Second):
+		t.Error("restart callback not fired after save")
+	}
+}
+
+// TestHandleSettingsSavesNamesLive checks that per-source name overrides are
+// persisted and applied to the running config, that a name-only save leaves
+// the stored artwork preference alone, and that blank names keep the current.
+func TestHandleSettingsSavesNamesLive(t *testing.T) {
+	cfg := &config.Config{
+		JellyfinURL:           "http://127.0.0.1:1",
+		JellyfinAPIKey:        "test-key",
+		JellyfinWatchingName:  "Jellyfin",
+		JellyfinListeningName: "Jellyfin",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oauth := discord.NewOAuth(cfg, store, slog.Default())
+	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+
+	body := `{"artPreference":"banner","jellyfinWatchingName":"Anime"}`
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	if cfg.JellyfinWatchingName != "Anime" {
+		t.Errorf("live watching name = %q; want Anime", cfg.JellyfinWatchingName)
+	}
+	got := prefs.Get()
+	if got.ArtPreference != "banner" || got.General.JellyfinWatchingName != "Anime" {
+		t.Errorf("stored = %+v; want banner + Anime", got)
+	}
+
+	// name-only save: art pref must survive, unmentioned names stay put
+	body = `{"jellyfinListeningName":"Tunes"}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	got = prefs.Get()
+	if got.ArtPreference != "banner" {
+		t.Errorf("artPreference = %q; want banner (untouched)", got.ArtPreference)
+	}
+	if cfg.JellyfinListeningName != "Tunes" {
+		t.Errorf("live listening name = %q; want Tunes", cfg.JellyfinListeningName)
+	}
+	if cfg.JellyfinWatchingName != "Anime" {
+		t.Errorf("watching name = %q; want untouched Anime", cfg.JellyfinWatchingName)
+	}
+}
+
+// TestGeneralSettingsApply mirrors Load's url trimming and skips empty fields.
+func TestGeneralSettingsApply(t *testing.T) {
+	cfg := &config.Config{
+		JellyfinURL:  "http://env.example/",
+		ActivityName: "Jellyfin",
+	}
+	g := settings.GeneralSettings{
+		JellyfinURL: "http://ui.example/",
+	}
+	g.Apply(cfg)
+	if cfg.JellyfinURL != "http://ui.example" {
+		t.Errorf("jellyfinURL = %q; want trailing slash trimmed", cfg.JellyfinURL)
+	}
+	if cfg.ActivityName != "Jellyfin" {
+		t.Errorf("activityName = %q; want untouched Jellyfin", cfg.ActivityName)
+	}
+}

@@ -31,6 +31,8 @@ type Timestamps struct {
 type Assets struct {
 	LargeImage string `json:"large_image,omitempty"` // asset key or mp:external/ path
 	LargeText  string `json:"large_text,omitempty"`
+	SmallImage string `json:"small_image,omitempty"` // asset key
+	SmallText  string `json:"small_text,omitempty"`
 }
 
 type Activity struct {

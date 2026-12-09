@@ -37,9 +37,66 @@
     margin-right: .25rem;
   }
   .ok { background: #28743c; }
+  .warn { background: #c7831a; }
   .bad { background: #a4262c; }
-  .cover { max-width: min(120px, 35%); height: auto; }
+  .cover { max-width: 160px; max-height: 160px; width: auto; height: auto; }
+  .version { margin-left: auto; font-size: .85em; color: #555; white-space: nowrap; }
   .error-message { color: #a4262c; }
+  .saved-message { color: #28743c; }
+  fieldset.jf summary { font-weight: bold; }
+  /* full-width bars so the whole row is clickable, not just the text */
+  details > summary {
+    display: block;
+    box-sizing: border-box;
+    padding: .25rem .4rem .25rem 1.1em;
+    background: #e2e2e2;
+    border-radius: 2px;
+  }
+  /* little breathing room between stacked bars */
+  details > details > summary { margin-top: .4rem; }
+  /* 7.css parks the triangle outside an inline summary; bring it inside */
+  details > summary::before { right: auto; left: .2em; }
+  details > summary:hover { background: #d8d8d8; }
+  .field { display: block; margin: .25rem 0; text-align: right; }
+  .field label { display: block; margin-bottom: .25rem; text-align: left; }
+  .save-row { text-align: center; margin-top: .5rem; }
+  #art-msg { text-align: center; }
+  .art-preview { text-align: right; margin-top: .35rem; }
+  .art-preview img {
+    max-width: 160px;
+    max-height: 160px;
+    width: auto;
+    height: auto;
+  }
+  .preview-note { margin-top: .25rem; font-size: .85em; }
+  fieldset.general summary { font-weight: bold; }
+  .field { margin-bottom: .5rem; }
+  .field label { display: block; }
+  .field input { width: 100%; box-sizing: border-box; }
+  .field-row { display: flex; gap: .4rem; align-items: stretch; }
+  .field-row input { flex: 1; }
+  .reset-btn {
+    aspect-ratio: 1 / 1;
+    height: 23px; /* match 7.css input height */
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    box-shadow: none;
+    min-width: 0; /* kill 7.css min-width: 75px */
+    min-height: 0;
+    color: #333;
+    cursor: pointer;
+    line-height: 0;
+  }
+  .reset-btn::before, .reset-btn::after { display: none; } /* no 7.css overlay */
+  .reset-btn:hover { color: #000; }
+  .hint { font-size: .85em; color: #555; }
+  #general-msg { text-align: center; margin-top: .5rem; }
+  .save-hint { text-align: center; color: #c0392b; }
 </style>
 </head>
 <body>
@@ -63,8 +120,8 @@
         {{end}}
       </div>
       <div>
-        <span id="gw-dot" class="dot {{if .GatewayUp}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
-        <span id="gw-text">{{if .GatewayUp}}gateway connected{{else}}gateway offline{{end}}</span>
+        <span id="gw-dot" class="dot {{.GwState}}" aria-hidden="true"></span>
+        <span id="gw-text">{{if eq .GwState "ok"}}gateway connected{{else if eq .GwState "warn"}}gateway starting up...{{else}}gateway offline{{end}}</span>
       </div>
       <div id="last-error" class="error-message"{{if not .LastError}} style="display:none"{{end}}>{{.LastError}}</div>
     </fieldset>
@@ -74,16 +131,167 @@
       <div class="row">
         <span id="activity-line">{{if .ActivityLine}}{{.ActivityLine}}{{else}}nothing{{end}}</span>
         <img id="activity-img" class="cover" src="{{.ActivityImage}}" alt=""{{if not .ActivityImage}} style="display:none"{{end}}>
+        <span class="version">v{{.Version}}</span>
       </div>
     </fieldset>
 
-    <fieldset>
-      <legend>Jellyfin</legend>
-      <div>{{.JellyfinURL}}</div>
-      <div>
-        <span id="jf-dot" class="dot {{if .JellyfinOK}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
-        <span id="jf-text">{{if .JellyfinOK}}reachable{{else}}unreachable{{end}}</span>
-      </div>
+    <fieldset class="jf">
+      <details id="jf-details" open>
+        <summary>Jellyfin</summary>
+        <div class="has-space">
+          <div>{{.JellyfinURL}}</div>
+          <div>
+            <span id="jf-dot" class="dot {{.JfState}}" aria-hidden="true"></span>
+            <span id="jf-text">{{if eq .JfState "ok"}}reachable{{else if eq .JfState "warn"}}checking...{{else}}unreachable{{end}}</span>
+          </div>
+          <details id="jf-watch-details" open>
+            <summary>watching</summary>
+            <div class="has-space">
+              <div class="field">
+                <label for="cfg-jf-watch-name">watching name</label>
+                <div class="field-row">
+                  <button type="button" class="reset-btn" data-reset="cfg-jf-watch-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                  <input id="cfg-jf-watch-name" type="text" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="field">
+                <label for="art-pref">episode artwork</label>
+                <select id="art-pref">
+                  <option value="backdrop"{{if eq .ArtPreference "backdrop"}} selected{{end}}>backdrop</option>
+                  <option value="poster"{{if eq .ArtPreference "poster"}} selected{{end}}>poster</option>
+                  <option value="thumb"{{if eq .ArtPreference "thumb"}} selected{{end}}>thumb</option>
+                  <option value="banner"{{if eq .ArtPreference "banner"}} selected{{end}}>banner</option>
+                </select>
+              </div>
+              <div class="art-preview">
+                <img id="art-preview-img" alt="artwork preview" src="/api/art-preview/{{.ArtPreference}}">
+                <div id="art-preview-note" class="preview-note">note: discord crops this to 1x1</div>
+              </div>
+              <div class="save-row">
+                <button id="art-save" type="button" class="default">save</button>
+              </div>
+              <div id="art-msg" style="display:none"></div>
+            </div>
+          </details>
+          <details id="jf-listen-details">
+            <summary>listening</summary>
+            <div class="has-space">
+              <div class="field">
+                <label for="cfg-jf-listen-name">listening name</label>
+                <div class="field-row">
+                  <button type="button" class="reset-btn" data-reset="cfg-jf-listen-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                  <input id="cfg-jf-listen-name" type="text" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="save-row">
+                <button id="jf-listen-save" type="button" class="default">save</button>
+              </div>
+              <div id="jf-listen-msg" style="display:none"></div>
+            </div>
+          </details>
+        </div>
+      </details>
+    </fieldset>
+
+    <fieldset class="jf">
+      <details id="plex-details">
+        <summary>plex</summary>
+        <div class="has-space">
+          <div class="hint">plex support is planned; these names are ready for when it lands.</div>
+          <details id="plex-watch-details" open>
+            <summary>watching</summary>
+            <div class="has-space">
+              <div class="field">
+                <label for="cfg-plex-watch-name">watching name</label>
+                <div class="field-row">
+                  <button type="button" class="reset-btn" data-reset="cfg-plex-watch-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                  <input id="cfg-plex-watch-name" type="text" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="save-row">
+                <button id="plex-watch-save" type="button" class="default">save</button>
+              </div>
+              <div id="plex-watch-msg" style="display:none"></div>
+            </div>
+          </details>
+          <details id="plex-listen-details">
+            <summary>listening</summary>
+            <div class="has-space">
+              <div class="field">
+                <label for="cfg-plex-listen-name">listening name</label>
+                <div class="field-row">
+                  <button type="button" class="reset-btn" data-reset="cfg-plex-listen-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                  <input id="cfg-plex-listen-name" type="text" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div class="save-row">
+                <button id="plex-listen-save" type="button" class="default">save</button>
+              </div>
+              <div id="plex-listen-msg" style="display:none"></div>
+            </div>
+          </details>
+        </div>
+      </details>
+    </fieldset>
+
+    <fieldset class="general">
+      <details id="general-details">
+        <summary>general</summary>
+        <div class="has-space">
+          <div class="field">
+            <label for="cfg-activity-name">global activity name override</label>
+            <div class="field-row">
+              <button type="button" class="reset-btn" data-reset="cfg-activity-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+              <input id="cfg-activity-name" type="text" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="hint">leave blank to use the per-source names in the jellyfin and plex sections</div>
+          </div>
+          <div class="field">
+            <label for="cfg-jellyfin-url">jellyfin url</label>
+            <input id="cfg-jellyfin-url" type="text" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="cfg-jellyfin-api-key">jellyfin api key</label>
+            <input id="cfg-jellyfin-api-key" type="password" autocomplete="new-password">
+            <div class="hint" id="cfg-jellyfin-api-key-hint"></div>
+          </div>
+          <div class="field">
+            <label for="cfg-jellyfin-username">jellyfin username</label>
+            <input id="cfg-jellyfin-username" type="text" autocomplete="off" spellcheck="false">
+            <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
+          </div>
+          <div class="field">
+            <label for="cfg-poll-interval">poll interval (seconds)</label>
+            <div class="field-row">
+              <button type="button" class="reset-btn" data-reset="cfg-poll-interval" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+              <input id="cfg-poll-interval" type="number" min="1" step="1">
+            </div>
+          </div>
+          <details id="advanced-details">
+            <summary>advanced</summary>
+            <div class="hint">leave these alone unless you know what you're doing. the defaults are required by the shipped discord app, wrong values will break login or presence.</div>
+            <div class="field">
+              <label for="cfg-redirect-uri">discord redirect uri</label>
+              <div class="field-row">
+                <button type="button" class="reset-btn" data-reset="cfg-redirect-uri" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                <input id="cfg-redirect-uri" type="text" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfg-scopes">discord scopes</label>
+              <div class="field-row">
+                <button type="button" class="reset-btn" data-reset="cfg-scopes" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                <input id="cfg-scopes" type="text" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+          </details>
+          <div class="save-row">
+            <button id="general-save" type="button" class="default">save</button>
+          </div>
+          <div id="general-msg" style="display:none"></div>
+          <div class="hint save-hint">saving restarts the server, empty fields keep their current value</div>
+        </div>
+      </details>
     </fieldset>
   </div>
   <div class="status-bar">
@@ -95,11 +303,27 @@
   const $ = (id) => document.getElementById(id);
   let lastLinked = {{if .Linked}}true{{else}}false{{end}};
 
+  // remember which disclosure sections are open across page reloads
+  (function () {
+    let open = {};
+    try { open = JSON.parse(localStorage.getItem("details-open") || "{}"); } catch (e) { open = {}; }
+    document.querySelectorAll("details[id]").forEach((d) => {
+      if (d.id in open) d.open = !!open[d.id];
+      d.addEventListener("toggle", () => {
+        open[d.id] = d.open;
+        localStorage.setItem("details-open", JSON.stringify(open));
+      });
+    });
+  })();
+
   const setText = (el, txt) => { if (el.textContent !== txt) el.textContent = txt; };
-  const setDot = (el, ok) => {
-    el.classList.toggle("ok", ok);
-    el.classList.toggle("bad", !ok);
+  const setDot = (el, state) => {
+    el.classList.toggle("ok", state === "ok");
+    el.classList.toggle("warn", state === "warn");
+    el.classList.toggle("bad", state === "bad");
   };
+  const gwText = {ok: "gateway connected", warn: "gateway starting up...", bad: "gateway offline"};
+  const jfText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
 
   async function poll() {
     let d;
@@ -114,8 +338,8 @@
       location.reload();
       return;
     }
-    setDot($("gw-dot"), d.gatewayUp);
-    setText($("gw-text"), d.gatewayUp ? "gateway connected" : "gateway offline");
+    setDot($("gw-dot"), d.gwState);
+    setText($("gw-text"), gwText[d.gwState] || d.gwState);
     setText($("last-error"), d.lastError);
     $("last-error").style.display = d.lastError ? "" : "none";
     setText($("activity-line"), d.activityLine || "nothing");
@@ -126,11 +350,171 @@
     } else {
       img.style.display = "none";
     }
-    setDot($("jf-dot"), d.jellyfinOK);
-    setText($("jf-text"), d.jellyfinOK ? "reachable" : "unreachable");
+    setDot($("jf-dot"), d.jfState);
+    setText($("jf-text"), jfText[d.jfState] || d.jfState);
   }
 
   setInterval(poll, 3000);
+
+  const artPrefSel = $("art-pref");
+  const artPreviewImg = $("art-preview-img");
+  const artPreviewNote = $("art-preview-note");
+  const previewNoteText = "note: discord crops this to 1x1";
+  artPrefSel.addEventListener("change", () => {
+    const pref = artPrefSel.value;
+    artPreviewNote.textContent = previewNoteText;
+    artPreviewImg.style.display = "";
+    artPreviewImg.src = "/api/art-preview/" + pref;
+  });
+  artPreviewImg.addEventListener("error", () => {
+    artPreviewImg.style.display = "none";
+    artPreviewNote.textContent = "preview unavailable";
+  });
+
+  const showMsg = (el, txt, ok) => {
+    el.textContent = txt;
+    el.className = ok ? "saved-message" : "error-message";
+    el.style.display = "";
+    if (el._timer) clearTimeout(el._timer);
+    if (ok) el._timer = setTimeout(() => { el.style.display = "none"; }, 2000);
+  };
+
+  const artMsg = $("art-msg");
+  $("art-save").addEventListener("click", async () => {
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          artPreference: $("art-pref").value,
+          jellyfinWatchingName: $("cfg-jf-watch-name").value.trim(),
+        }),
+      });
+      if (!r.ok) {
+        showMsg(artMsg, await r.text(), false);
+        return;
+      }
+      showMsg(artMsg, "saved!", true);
+      poll(); // don't wait for the next tick
+    } catch (e) {
+      showMsg(artMsg, "could not save, server unreachable", false);
+    }
+  });
+
+  const bindNameSave = (btnId, msgId, fieldId, key) => {
+    $(btnId).addEventListener("click", async () => {
+      try {
+        const r = await fetch("/api/settings", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({[key]: $(fieldId).value.trim()}),
+        });
+        if (!r.ok) {
+          showMsg($(msgId), await r.text(), false);
+          return;
+        }
+        showMsg($(msgId), "saved!", true);
+        poll();
+      } catch (e) {
+        showMsg($(msgId), "could not save, server unreachable", false);
+      }
+    });
+  };
+  bindNameSave("jf-listen-save", "jf-listen-msg", "cfg-jf-listen-name", "jellyfinListeningName");
+  bindNameSave("plex-watch-save", "plex-watch-msg", "cfg-plex-watch-name", "plexWatchingName");
+  bindNameSave("plex-listen-save", "plex-listen-msg", "cfg-plex-listen-name", "plexListeningName");
+
+  // config is loaded once on page open because the name fields live in the
+  // source sections (open by default), secrets are never sent by the server
+  // so their inputs stay empty
+  const generalMsg = $("general-msg");
+  let generalLoaded = false;
+  async function loadConfig() {
+    if (generalLoaded) return;
+    let c;
+    try {
+      const r = await fetch("/api/config", {cache: "no-store"});
+      c = await r.json();
+    } catch (e) {
+      return; // retry when a section is opened
+    }
+    generalLoaded = true;
+    defaults = c.defaults || {};
+    $("cfg-redirect-uri").value = c.discordRedirectUri || "";
+    $("cfg-scopes").value = c.discordScopes || "";
+    $("cfg-activity-name").value = c.activityName || "";
+    $("cfg-jf-watch-name").value = c.jellyfinWatchingName || "";
+    $("cfg-jf-listen-name").value = c.jellyfinListeningName || "";
+    $("cfg-plex-watch-name").value = c.plexWatchingName || "";
+    $("cfg-plex-listen-name").value = c.plexListeningName || "";
+    $("cfg-jellyfin-url").value = c.jellyfinUrl || "";
+    $("cfg-jellyfin-username").value = c.jellyfinUsername || "";
+    $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
+    $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
+  }
+  loadConfig();
+  $("general-details").addEventListener("toggle", () => {
+    if ($("general-details").open) loadConfig();
+  });
+
+  // reset buttons: restore the server-provided default into the input
+  let defaults = {};
+  document.querySelectorAll(".reset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.reset;
+      const input = $(id);
+      if (!input || !defaults) return;
+      switch (id) {
+        case "cfg-activity-name": input.value = defaults.activityName || ""; break;
+        case "cfg-jf-watch-name": input.value = defaults.jellyfinWatchingName || ""; break;
+        case "cfg-jf-listen-name": input.value = defaults.jellyfinListeningName || ""; break;
+        case "cfg-plex-watch-name": input.value = defaults.plexWatchingName || ""; break;
+        case "cfg-plex-listen-name": input.value = defaults.plexListeningName || ""; break;
+        case "cfg-poll-interval": input.value = defaults.pollIntervalSeconds || ""; break;
+        case "cfg-redirect-uri": input.value = defaults.discordRedirectUri || ""; break;
+        case "cfg-scopes": input.value = defaults.discordScopes || ""; break;
+      }
+      input.focus();
+    });
+  });
+
+  $("general-save").addEventListener("click", async () => {
+    const body = {
+      discordRedirectUri: $("cfg-redirect-uri").value.trim(),
+      discordScopes: $("cfg-scopes").value.trim(),
+      activityName: $("cfg-activity-name").value.trim(),
+      jellyfinUrl: $("cfg-jellyfin-url").value.trim(),
+      jellyfinApiKey: $("cfg-jellyfin-api-key").value,
+      jellyfinUsername: $("cfg-jellyfin-username").value.trim(),
+    };
+    const pi = $("cfg-poll-interval").value.trim();
+    if (pi !== "") body.pollIntervalSeconds = parseInt(pi, 10);
+    try {
+      const r = await fetch("/api/config", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) {
+        showMsg(generalMsg, await r.text(), false);
+        return;
+      }
+    } catch (e) {
+      showMsg(generalMsg, "could not save, server unreachable", false);
+      return;
+    }
+    showMsg(generalMsg, "saved, restarting server...", true);
+    // the server shuts itself down after saving, wait for it to come back
+    for (let i = 0; i < 60; i++) {
+      await new Promise((res) => setTimeout(res, 1000));
+      try {
+        await fetch("/api/status", {cache: "no-store"});
+        location.reload();
+        return;
+      } catch (e) { /* still restarting */ }
+    }
+    showMsg(generalMsg, "server still restarting, reload manually", false);
+  });
 </script>
 </body>
 </html>

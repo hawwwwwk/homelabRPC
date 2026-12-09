@@ -6,16 +6,19 @@ services:
     ports:
       - "8097:8097"
     environment:
-      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID}
+      # the discord application ships with this image; override only if needed
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-1579962581974646997}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET}
       JELLYFIN_URL: ${JELLYFIN_URL}
       JELLYFIN_API_KEY: ${JELLYFIN_API_KEY}
+      # optional: public/lan base url of this server, enables padded square artwork
+      PUBLIC_ART_URL: ${PUBLIC_ART_URL:-}
       # optional, uncomment to override defaults
       # JELLYFIN_USERNAME: your-jellyfin-username
       # ACTIVITY_NAME: Jellyfin
       # POLL_INTERVAL_SECONDS: "5"
       # DISCORD_REDIRECT_URI: http://localhost:8097/auth/discord/callback
-      # DISCORD_DEBUG: "0"
+      DISCORD_DEBUG: ${DISCORD_DEBUG:-0}
     volumes:
       - homelabrpc-data:/data
 

@@ -5,7 +5,35 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+)
+
+// defaultDiscordClientID ships with the container: this is the project's own
+// discord application, so users only need to provide the client secret and
+// link their discord. DISCORD_CLIENT_ID can still override it via env.
+const defaultDiscordClientID = "1579962581974646997"
+
+// defaultPauseIconURL ships with the container: the pause badge shown as the
+// small image while playback is paused, served from the repo's main branch.
+// override with PAUSE_ICON_URL.
+const defaultPauseIconURL = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/pause.png"
+
+// Version is the shipped client version, shown in the web ui. Bumped only
+// on branch merges or major changes, not every commit.
+const Version = "0.1.0"
+
+// Shipped defaults for the general settings. The web UI offers a
+// reset-to-default button for each of these, so they are exported and served
+// via the config endpoint instead of being duplicated in the frontend.
+const (
+	DefaultActivityName          = ""
+	DefaultJellyfinWatchingName  = "Jellyfin"
+	DefaultJellyfinListeningName = "Jellyfin"
+	DefaultPlexWatchingName      = "Plex"
+	DefaultPlexListeningName     = "Plexamp"
+	DefaultScopes                = "openid sdk.social_layer_presence"
+	DefaultPollIntervalSeconds   = 5
 )
 
 type Config struct {
@@ -15,34 +43,87 @@ type Config struct {
 	DiscordClientSecret string
 	DiscordRedirectURI  string
 	DiscordScopes       string
+	PauseIconURL        string // public image shown as the small image while paused
 	ActivityName        string
-	JellyfinURL         string
-	JellyfinAPIKey      string
-	JellyfinUsername    string
-	PollInterval        time.Duration
-	Debug               bool
+	// nameMu guards the four per-source activity-name overrides below: the web
+	// ui rewrites them at runtime while the poll loop and status handlers read
+	// them, so plain field access would be a data race.
+	nameMu                sync.RWMutex
+	JellyfinWatchingName  string
+	JellyfinListeningName string
+	PlexWatchingName      string
+	PlexListeningName     string
+	JellyfinURL           string
+	JellyfinAPIKey        string
+	JellyfinUsername      string
+	PublicArtURL          string // public base url of this server, for padded artwork
+	PollInterval          time.Duration
+	Debug                 bool
 }
 
 func Load() (*Config, error) {
+	listenAddr := env("LISTEN_ADDR", ":8097")
 	c := &Config{
-		ListenAddr:          env("LISTEN_ADDR", ":8097"),
-		DataDir:             env("DATA_DIR", "/data"),
-		DiscordClientID:     os.Getenv("DISCORD_CLIENT_ID"),
-		DiscordClientSecret: os.Getenv("DISCORD_CLIENT_SECRET"),
-		DiscordRedirectURI:  env("DISCORD_REDIRECT_URI", "http://localhost:8097/auth/discord/callback"),
-		DiscordScopes:       env("DISCORD_SCOPES", "openid sdk.social_layer_presence"),
-		ActivityName:        env("ACTIVITY_NAME", "Jellyfin"),
-		JellyfinURL:         strings.TrimRight(os.Getenv("JELLYFIN_URL"), "/"),
-		JellyfinAPIKey:      os.Getenv("JELLYFIN_API_KEY"),
-		JellyfinUsername:    os.Getenv("JELLYFIN_USERNAME"),
-		PollInterval:        time.Duration(envInt("POLL_INTERVAL_SECONDS", 5)) * time.Second,
-		Debug:               env("DISCORD_DEBUG", "0") == "1",
+		ListenAddr:            listenAddr,
+		DataDir:               env("DATA_DIR", "/data"),
+		DiscordClientID:       env("DISCORD_CLIENT_ID", defaultDiscordClientID),
+		DiscordClientSecret:   os.Getenv("DISCORD_CLIENT_SECRET"),
+		DiscordRedirectURI:    env("DISCORD_REDIRECT_URI", DefaultRedirectURI(listenAddr)),
+		DiscordScopes:         env("DISCORD_SCOPES", DefaultScopes),
+		PauseIconURL:          env("PAUSE_ICON_URL", defaultPauseIconURL),
+		ActivityName:          os.Getenv("ACTIVITY_NAME"),
+		JellyfinWatchingName:  env("JELLYFIN_WATCHING_NAME", DefaultJellyfinWatchingName),
+		JellyfinListeningName: env("JELLYFIN_LISTENING_NAME", DefaultJellyfinListeningName),
+		PlexWatchingName:      env("PLEX_WATCHING_NAME", DefaultPlexWatchingName),
+		PlexListeningName:     env("PLEX_LISTENING_NAME", DefaultPlexListeningName),
+		JellyfinURL:           strings.TrimRight(os.Getenv("JELLYFIN_URL"), "/"),
+		JellyfinAPIKey:        os.Getenv("JELLYFIN_API_KEY"),
+		JellyfinUsername:      os.Getenv("JELLYFIN_USERNAME"),
+		PublicArtURL:          strings.TrimRight(os.Getenv("PUBLIC_ART_URL"), "/"),
+		PollInterval:          time.Duration(envInt("POLL_INTERVAL_SECONDS", DefaultPollIntervalSeconds)) * time.Second,
+		Debug:                 env("DISCORD_DEBUG", "0") == "1",
 	}
+	return c, nil
+}
 
-	var missing []string
-	if c.DiscordClientID == "" {
-		missing = append(missing, "DISCORD_CLIENT_ID")
+// ActivityNames returns the four per-source activity-name overrides. The web
+// ui rewrites them at runtime while the poll loop reads them, so callers go
+// through here instead of touching the fields directly.
+func (c *Config) ActivityNames() (jellyfinWatching, jellyfinListening, plexWatching, plexListening string) {
+	c.nameMu.RLock()
+	defer c.nameMu.RUnlock()
+	return c.JellyfinWatchingName, c.JellyfinListeningName, c.PlexWatchingName, c.PlexListeningName
+}
+
+// SetActivityNames replaces the four per-source activity-name overrides under
+// the config lock.
+func (c *Config) SetActivityNames(jellyfinWatching, jellyfinListening, plexWatching, plexListening string) {
+	c.nameMu.Lock()
+	defer c.nameMu.Unlock()
+	c.JellyfinWatchingName = jellyfinWatching
+	c.JellyfinListeningName = jellyfinListening
+	c.PlexWatchingName = plexWatching
+	c.PlexListeningName = plexListening
+}
+
+// DefaultRedirectURI builds the oauth callback url from the listen port, so
+// changing LISTEN_ADDR alone is enough and the two never drift apart.
+func DefaultRedirectURI(listenAddr string) string {
+	port := listenAddr
+	if i := strings.LastIndex(port, ":"); i >= 0 {
+		port = port[i+1:]
 	}
+	if port == "" {
+		port = "8097"
+	}
+	return "http://localhost:" + port + "/auth/discord/callback"
+}
+
+// Validate checks that the required values are present. It runs after any
+// settings.json overrides have been applied, so env vars are optional as
+// long as the values are configured through the web UI.
+func (c *Config) Validate() error {
+	var missing []string
 	if c.DiscordClientSecret == "" {
 		missing = append(missing, "DISCORD_CLIENT_SECRET")
 	}
@@ -53,12 +134,12 @@ func Load() (*Config, error) {
 		missing = append(missing, "JELLYFIN_API_KEY")
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("missing required env vars: %s", strings.Join(missing, ", "))
+		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))
 	}
 	if c.PollInterval < time.Second {
 		c.PollInterval = time.Second
 	}
-	return c, nil
+	return nil
 }
 
 func env(key, def string) string {
