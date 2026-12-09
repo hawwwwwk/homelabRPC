@@ -54,6 +54,7 @@ type Source struct {
 	lastItem       string
 	lastPosition   time.Duration
 	lastStart      time.Time
+	lastPlayback   *playback
 	artPref        string
 	imgCache       map[string]string   // series id -> resolved "type|tag" key
 	artCache       map[string]artEntry // "series id|tag" -> padded png
@@ -122,8 +123,10 @@ func (s *Source) SetArtPreference(pref string) error {
 		return fmt.Errorf("unknown artwork preference %q", pref)
 	}
 	s.mu.Lock()
-	s.artPref = pref
-	s.imgCache = make(map[string]string)
+	if pref != s.artPref {
+		s.artPref = pref
+		s.imgCache = make(map[string]string)
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -151,6 +154,11 @@ type item struct {
 	ArtistItems []artistRef `json:"ArtistItems"`
 	// ProductionYear is only set on some items; nil means unknown
 	ProductionYear *int `json:"ProductionYear"`
+}
+
+type playback struct {
+	NowPlaying
+	item item
 }
 
 type artistRef struct {
@@ -240,7 +248,6 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 		MediaType: it.Type,
 		Title:     it.Name,
 		State:     stateLine(it),
-		ImageURL:  s.resolveArtwork(ctx, it),
 		Duration:  dur,
 		Paused:    sess.PlayState.IsPaused,
 	}
@@ -293,9 +300,25 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 	s.lastItem = it.ID
 	s.lastPosition = pos
 	np.Start = s.lastStart
+	s.lastPlayback = &playback{NowPlaying: *np, item: it}
 	s.mu.Unlock()
 
+	np.ImageURL = s.resolveArtwork(ctx, it)
 	return np, nil
+}
+
+// CurrentPlayback uses the last Jellyfin poll with the current artwork
+// settings, even if the corresponding Discord activity has not been sent.
+func (s *Source) CurrentPlayback(ctx context.Context) *NowPlaying {
+	s.mu.Lock()
+	current := s.lastPlayback
+	s.mu.Unlock()
+	if current == nil {
+		return nil
+	}
+	np := current.NowPlaying
+	np.ImageURL = s.resolveArtwork(ctx, current.item)
+	return &np
 }
 
 // resolveArtwork picks the artwork url for an item. Episodes use the series
@@ -324,6 +347,7 @@ func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 	}
 
 	s.mu.Lock()
+	pref := s.artPref
 	cached, ok := s.imgCache[it.SeriesId]
 	s.mu.Unlock()
 	if ok {
@@ -333,7 +357,7 @@ func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 		return fallback
 	}
 
-	imgType, tag, ok := s.fetchSeriesImage(ctx, it.SeriesId)
+	imgType, tag, ok := s.fetchSeriesImage(ctx, it.SeriesId, pref)
 	key := imgType + "|" + tag
 	result := fallback
 	if key != "|" {
@@ -342,13 +366,15 @@ func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 
 	if ok {
 		s.mu.Lock()
-		if len(s.imgCache) >= 64 {
-			s.imgCache = make(map[string]string, 64)
+		if pref == s.artPref {
+			if len(s.imgCache) >= 64 {
+				s.imgCache = make(map[string]string, 64)
+			}
+			if key == "|" {
+				key = "" // cache the miss so the next poll falls back cleanly
+			}
+			s.imgCache[it.SeriesId] = key
 		}
-		if key == "|" {
-			key = "" // cache the miss so the next poll falls back cleanly
-		}
-		s.imgCache[it.SeriesId] = key
 		s.mu.Unlock()
 	}
 	return result
@@ -414,17 +440,13 @@ const previewSeriesID = "a401166244eb55a0f2b156956e6df66d"
 // fetchSeriesImage looks up the series artwork following the configured
 // preference order. The bool reports whether the lookup completed, so
 // transient failures are not cached.
-func (s *Source) fetchSeriesImage(ctx context.Context, seriesID string) (string, string, bool) {
+func (s *Source) fetchSeriesImage(ctx context.Context, seriesID, pref string) (string, string, bool) {
 	imgs, ok := s.listSeriesImages(ctx, seriesID)
 	if !ok {
 		return "", "", false
 	}
 
-	// walk the configured preference order, first match wins
-	s.mu.Lock()
-	order := artPreferences[s.artPref]
-	s.mu.Unlock()
-	for _, want := range order {
+	for _, want := range artPreferences[pref] {
 		for _, im := range imgs {
 			if im.ImageType == want {
 				return im.ImageType, im.ImageTag, true
@@ -547,7 +569,7 @@ const artSize = 1024
 // image cannot be decoded, the original bytes are returned unchanged. Results
 // are cached per series and image tag.
 func (s *Source) SeriesArtworkPNG(ctx context.Context, seriesID string) ([]byte, string, error) {
-	imgType, tag, ok := s.fetchSeriesImage(ctx, seriesID)
+	imgType, tag, ok := s.fetchSeriesImage(ctx, seriesID, s.ArtPreference())
 	if !ok || imgType == "" {
 		return nil, "", fmt.Errorf("no artwork for series %s", seriesID)
 	}
@@ -695,5 +717,6 @@ func (s *Source) resetTrack() {
 	s.lastItem = ""
 	s.lastPosition = 0
 	s.lastStart = time.Time{}
+	s.lastPlayback = nil
 	s.mu.Unlock()
 }

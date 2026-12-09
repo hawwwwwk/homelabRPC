@@ -39,8 +39,113 @@
   .ok { background: #28743c; }
   .warn { background: #c7831a; }
   .bad { background: #a4262c; }
-  .cover { max-width: 160px; max-height: 160px; width: auto; height: auto; }
-  .version { margin-left: auto; font-size: .85em; color: #555; white-space: nowrap; }
+  .discord-preview {
+    --discord-card: #242429;
+    --discord-muted: #b5bac1;
+    --discord-online: #40a258;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 368px;
+    margin: 0 auto;
+    padding: 12px;
+    border: 1px solid #111114;
+    border-radius: 12px;
+    background: #1a1a1e;
+    color: #f2f3f5;
+    font: 14px/1.3 "gg sans", "Segoe UI", sans-serif;
+  }
+  .discord-preview [hidden] { display: none; }
+  .discord-member {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 8px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    background: var(--discord-card);
+  }
+  .discord-avatar {
+    position: relative;
+    flex: 0 0 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: #5865f2;
+  }
+  .discord-avatar img { display: block; width: 100%; height: 100%; border-radius: inherit; }
+  .discord-online {
+    position: absolute;
+    bottom: -2px;
+    right: -2px;
+    box-sizing: content-box;
+    width: 8px;
+    height: 8px;
+    border: 3px solid var(--discord-card);
+    border-radius: 50%;
+    background: var(--discord-online);
+  }
+  .discord-member-name { font-size: 15px; font-weight: 600; }
+  .discord-member-status {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--discord-online);
+    font-size: 13px;
+  }
+  .discord-member-status svg { flex: none; }
+  .discord-card {
+    padding: 10px;
+    border: 1px solid #303037;
+    border-radius: 10px;
+    background: var(--discord-card);
+  }
+  .discord-card-heading { margin-bottom: 9px; font-weight: 600; }
+  .discord-card-body { display: flex; align-items: center; gap: 10px; min-height: 74px; }
+  .discord-art { position: relative; flex: 0 0 auto; }
+  .discord-art:has(.discord-cover[hidden]) { display: none; }
+  .discord-cover { display: block; width: 74px; height: 74px; border-radius: 8px; object-fit: cover; }
+  #activity-badge {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    width: 22px;
+    height: 22px;
+    border: 2px solid var(--discord-card);
+    border-radius: 50%;
+    background: var(--discord-card);
+    object-fit: cover;
+  }
+  .discord-lines { flex: 1; min-width: 0; }
+  .discord-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .discord-details { font-size: 16px; font-weight: 700; }
+  .discord-state, .discord-third, .discord-empty { color: var(--discord-muted); }
+  .discord-third { font-size: 13px; }
+  .discord-time {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font: 13px/1.25 ui-monospace, Consolas, monospace;
+    white-space: nowrap;
+  }
+  .discord-time-label { color: var(--discord-muted); font: 12px "Segoe UI", sans-serif; }
+  .discord-track {
+    flex: 1;
+    height: 3px;
+    margin: 0;
+    border: 0;
+    border-radius: 4px;
+    box-shadow: none;
+    background: #414148;
+  }
+  .discord-track .discord-fill {
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    box-shadow: none;
+    background: #f2f3f5;
+  }
+  .discord-empty { padding: 9px 10px; border-radius: 8px; background: var(--discord-card); }
+  .version { font-size: .85em; color: #555; white-space: nowrap; text-align: right; }
   .error-message { color: #a4262c; }
   .saved-message { color: #28743c; }
   fieldset.jf summary { font-weight: bold; }
@@ -165,10 +270,46 @@
 
     <fieldset>
       <legend>Currently playing</legend>
-      <div class="row">
-        <span id="activity-line">{{if .ActivityLine}}{{.ActivityLine}}{{else}}nothing{{end}}</span>
-        <img id="activity-img" class="cover" src="{{.ActivityImage}}" alt=""{{if not .ActivityImage}} style="display:none"{{end}}>
-        <span class="version">v{{.Version}}</span>
+      <div class="discord-preview">
+        <section id="activity-member" aria-label="members list" hidden>
+          <div class="discord-member">
+            <div class="discord-avatar">
+              <img id="activity-avatar" alt="" hidden>
+              <span id="activity-online" class="discord-online" title="online" hidden></span>
+            </div>
+            <div class="discord-lines">
+              <div id="activity-member-name" class="discord-member-name discord-truncate"></div>
+              <div id="activity-member-status" class="discord-member-status" hidden>
+                <svg id="activity-note" class="discord-note" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9 3v12.6a4 4 0 1 0 2 3.4V7l9 2v4.6a4 4 0 1 0 2 3.4V6L9 3Z"/></svg>
+                <svg id="activity-screen" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                <span id="activity-member-text" class="discord-truncate"></span>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section aria-label="activity preview">
+          <div id="activity-empty" class="discord-empty">nothing playing</div>
+          <div id="activity-card" class="discord-card" hidden>
+            <div id="activity-heading" class="discord-card-heading discord-truncate"></div>
+            <div class="discord-card-body">
+              <div class="discord-art">
+                <img id="activity-img" class="discord-cover" alt="" hidden>
+                <img id="activity-badge" alt="" hidden>
+              </div>
+              <div class="discord-lines">
+                <div id="activity-details" class="discord-details discord-truncate"></div>
+                <div id="activity-state" class="discord-state discord-truncate"></div>
+                <div id="activity-third" class="discord-third discord-truncate"></div>
+                <div id="activity-time" class="discord-time" hidden>
+                  <span id="activity-elapsed"></span>
+                  <div id="activity-track" class="discord-track" role="progressbar" aria-label="playback progress" aria-valuemin="0" aria-valuemax="100"><div id="activity-fill" class="discord-fill"></div></div>
+                  <span id="activity-duration"></span>
+                  <span id="activity-time-label" class="discord-time-label">elapsed</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
     </fieldset>
 
@@ -223,6 +364,16 @@
                   <label for="cfg-jf-show-paused"></label>
                 </div>
                 <div class="hint">when off, pausing clears the presence instead of showing "(paused)"</div>
+              </div>
+              <div class="field field-left">
+                <label for="cfg-jf-badge">cover badge</label>
+                <select id="cfg-jf-badge">
+                  <option value="off">none</option>
+                  <option value="logo">jellyfin logo</option>
+                  <option value="pause">paused only</option>
+                  <option value="playpause">play / pause</option>
+                </select>
+                <div class="hint">small badge on the corner of the cover art: always the jellyfin logo, only while paused, or a play icon while playing that swaps to the pause icon while paused</div>
               </div>
               <div class="save-row">
                 <button id="jf-presence-save" type="button" class="default">save</button>
@@ -440,8 +591,7 @@
     </fieldset>
   </div>
   <div class="status-bar">
-    <p class="status-bar-field">live updates every 3s</p>
-    <p class="status-bar-field">activity name: {{.ActivityName}}</p>
+    <p class="status-bar-field version">v{{.Version}}</p>
   </div>
 </main>
 <script>
@@ -470,14 +620,83 @@
   const gwText = {ok: "gateway connected", warn: "gateway starting up...", bad: "gateway offline"};
   const jfText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
 
-  async function poll() {
-    let d;
-    try {
-      const r = await fetch("/api/status", {cache: "no-store"});
-      d = await r.json();
-    } catch (e) {
-      return; // server hiccup, try again next tick
+  const previewImages = ["activity-avatar", "activity-img", "activity-badge"].map($);
+  for (const img of previewImages) {
+    img.addEventListener("error", () => { img.hidden = true; });
+  }
+  function setPreviewImage(img, url, text = "") {
+    img.title = text;
+    img.alt = text;
+    if (url === (img.getAttribute("src") || "")) return;
+    img.hidden = !url;
+    if (url) img.setAttribute("src", url);
+    else img.removeAttribute("src");
+  }
+
+  function setPreviewLine(id, text, title = text) {
+    const line = $(id);
+    setText(line, text);
+    line.title = title;
+    line.hidden = !text;
+  }
+
+  let playbackTime;
+  function formatPlaybackTime(ms) {
+    const seconds = Math.floor(ms / 1000);
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    const clock = `${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+    return hours ? `${hours}:${clock}` : clock;
+  }
+
+  function updatePlaybackTime() {
+    if (!playbackTime?.start) return;
+    const {start, end} = playbackTime;
+    const duration = Math.max(0, (end || start) - start);
+    let elapsed = Math.max(0, Date.now() - start);
+    if (end) elapsed = Math.min(elapsed, duration);
+    setText($("activity-elapsed"), formatPlaybackTime(elapsed));
+    if (end) {
+      const percent = duration ? 100 * elapsed / duration : 0;
+      setText($("activity-duration"), formatPlaybackTime(duration));
+      $("activity-fill").style.width = `${percent}%`;
+      $("activity-track").setAttribute("aria-valuenow", Math.round(percent));
     }
+  }
+
+  function renderActivity(activity, userName, avatar, online) {
+    $("activity-member").hidden = !userName;
+    $("activity-online").hidden = !online;
+    setPreviewLine("activity-member-name", userName);
+    setPreviewImage($("activity-avatar"), avatar);
+    $("activity-member-status").hidden = !activity;
+    $("activity-card").hidden = !activity;
+    $("activity-empty").hidden = !!activity;
+
+    playbackTime = activity?.timestamps;
+    if (!activity) return;
+    $("activity-note").toggleAttribute("hidden", !activity.listening);
+    $("activity-screen").toggleAttribute("hidden", activity.listening);
+    setPreviewLine("activity-member-text", activity.name, activity.heading);
+    setPreviewLine("activity-heading", activity.heading);
+    setPreviewLine("activity-details", activity.details);
+    setPreviewLine("activity-state", activity.state);
+    setPreviewLine("activity-third", activity.listening ? activity.coverText : "");
+    setPreviewImage($("activity-img"), activity.coverUrl, activity.coverText);
+    setPreviewImage($("activity-badge"), activity.badgeUrl, activity.badgeText);
+
+    const hasEnd = !!playbackTime?.end;
+    $("activity-time").hidden = !playbackTime?.start;
+    $("activity-track").hidden = !hasEnd;
+    $("activity-duration").hidden = !hasEnd;
+    $("activity-time-label").hidden = hasEnd;
+    updatePlaybackTime();
+  }
+
+  renderActivity({{.Activity}}, {{.UserName}}, {{.UserAvatar}}, {{.GatewayUp}});
+  setInterval(updatePlaybackTime, 1000);
+
+  function renderStatus(d) {
     if (d.linked !== lastLinked) {
       // link state changed, the auth buttons need a real reload
       location.reload();
@@ -487,16 +706,21 @@
     setText($("gw-text"), gwText[d.gwState] || d.gwState);
     setText($("last-error"), d.lastError);
     $("last-error").style.display = d.lastError ? "" : "none";
-    setText($("activity-line"), d.activityLine || "nothing");
-    const img = $("activity-img");
-    if (d.activityImage) {
-      if (img.getAttribute("src") !== d.activityImage) img.setAttribute("src", d.activityImage);
-      img.style.display = "";
-    } else {
-      img.style.display = "none";
-    }
+    renderActivity(d.activity, d.userName, d.userAvatar, d.gatewayUp);
     setDot($("jf-dot"), d.jfState);
     setText($("jf-text"), jfText[d.jfState] || d.jfState);
+  }
+
+  let settingsRevision = 0;
+  async function poll() {
+    const revision = settingsRevision;
+    try {
+      const r = await fetch("/api/status", {cache: "no-store"});
+      if (!r.ok) return;
+      const status = await r.json();
+      // an older poll may finish after the save response
+      if (revision === settingsRevision) renderStatus(status);
+    } catch (e) { /* server hiccup, try again next tick */ }
   }
 
   setInterval(poll, 3000);
@@ -536,58 +760,47 @@
     if (ok) el._timer = setTimeout(() => { el.style.display = "none"; }, 2000);
   };
 
-  const artMsg = $("art-msg");
-  $("art-save").addEventListener("click", async () => {
-    try {
-      const r = await fetch("/api/settings", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({
-          artPreference: $("art-pref").value,
-          jellyfinWatchingName: $("cfg-jf-watch-name").value.trim(),
-          watchDetailsFormat: fmtVal("cfg-jf-watch-details", defaults.watchDetailsFormat),
-          watchStateFormat: fmtVal("cfg-jf-watch-state", defaults.watchStateFormat),
-        }),
-      });
-      if (!r.ok) {
-        showMsg(artMsg, await r.text(), false);
-        return;
-      }
-      showMsg(artMsg, "saved!", true);
-      poll(); // don't wait for the next tick
-    } catch (e) {
-      showMsg(artMsg, "could not save, server unreachable", false);
-    }
-  });
-
-  // extra can be a function so its values are read at click time, not at
-  // bind time (defaults is still empty when this script first runs)
-  const bindNameSave = (btnId, msgId, fieldId, key, extra) => {
-    $(btnId).addEventListener("click", async () => {
-      try {
-        const r = await fetch("/api/settings", {
-          method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({[key]: $(fieldId).value.trim(), ...(typeof extra === "function" ? extra() : extra || {})}),
-        });
-        if (!r.ok) {
-          showMsg($(msgId), await r.text(), false);
-          return;
+  let queuedSettingsSave = Promise.resolve();
+  function bindSettingsSave(buttonId, messageId, readFields) {
+    const message = $(messageId);
+    $(buttonId).addEventListener("click", () => {
+      const body = JSON.stringify(readFields());
+      queuedSettingsSave = queuedSettingsSave.then(async () => {
+        try {
+          const r = await fetch("/api/settings", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body,
+          });
+          if (!r.ok) {
+            showMsg(message, await r.text(), false);
+            return;
+          }
+          const status = await r.json();
+          settingsRevision++;
+          renderStatus(status);
+          showMsg(message, "saved!", true);
+        } catch (e) {
+          showMsg(message, "could not save, server unreachable", false);
         }
-        showMsg($(msgId), "saved!", true);
-        poll();
-      } catch (e) {
-        showMsg($(msgId), "could not save, server unreachable", false);
-      }
+      });
     });
-  };
+  }
+
   // template inputs show the default text; saving it unchanged means "use
   // the source default", so an empty template is stored instead
   const fmtVal = (id, def) => {
     const v = $(id).value.trim();
     return v === (def || "") ? "" : v;
   };
-  bindNameSave("jf-listen-save", "jf-listen-msg", "cfg-jf-listen-name", "jellyfinListeningName", () => ({
+  bindSettingsSave("art-save", "art-msg", () => ({
+    artPreference: $("art-pref").value,
+    jellyfinWatchingName: $("cfg-jf-watch-name").value.trim(),
+    watchDetailsFormat: fmtVal("cfg-jf-watch-details", defaults.watchDetailsFormat),
+    watchStateFormat: fmtVal("cfg-jf-watch-state", defaults.watchStateFormat),
+  }));
+  bindSettingsSave("jf-listen-save", "jf-listen-msg", () => ({
+    jellyfinListeningName: $("cfg-jf-listen-name").value.trim(),
     listenDetailsFormat: fmtVal("cfg-jf-listen-details", defaults.listenDetailsFormat),
     listenStateFormat: fmtVal("cfg-jf-listen-state", defaults.listenStateFormat),
     listenArt: $("cfg-jf-listen-art").value,
@@ -599,31 +812,17 @@
   };
   $("cfg-jf-listen-art").addEventListener("change", updateArtHint);
   updateArtHint();
-  bindNameSave("plex-watch-save", "plex-watch-msg", "cfg-plex-watch-name", "plexWatchingName");
-  bindNameSave("plex-listen-save", "plex-listen-msg", "cfg-plex-listen-name", "plexListeningName");
-
-  // presence toggles: booleans go through /api/settings and apply live,
-  // an unchecked box is a real value so both are always sent
-  $("jf-presence-save").addEventListener("click", async () => {
-    try {
-      const r = await fetch("/api/settings", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({
-          showProgress: $("cfg-jf-show-progress").checked,
-          showPaused: $("cfg-jf-show-paused").checked,
-        }),
-      });
-      if (!r.ok) {
-        showMsg($("jf-presence-msg"), await r.text(), false);
-        return;
-      }
-      showMsg($("jf-presence-msg"), "saved!", true);
-      poll();
-    } catch (e) {
-      showMsg($("jf-presence-msg"), "could not save, server unreachable", false);
-    }
-  });
+  bindSettingsSave("plex-watch-save", "plex-watch-msg", () => ({
+    plexWatchingName: $("cfg-plex-watch-name").value.trim(),
+  }));
+  bindSettingsSave("plex-listen-save", "plex-listen-msg", () => ({
+    plexListeningName: $("cfg-plex-listen-name").value.trim(),
+  }));
+  bindSettingsSave("jf-presence-save", "jf-presence-msg", () => ({
+    showProgress: $("cfg-jf-show-progress").checked,
+    showPaused: $("cfg-jf-show-paused").checked,
+    badgeMode: $("cfg-jf-badge").value,
+  }));
 
   // saving general-level config restarts the server; poll until it's back
   async function waitRestart(msgEl) {
@@ -701,6 +900,7 @@
     $("cfg-jf-listen-art").value = c.listenArt || "album";
     updateArtHint();
     $("cfg-jf-hover").value = c.listenHover || "off";
+    $("cfg-jf-badge").value = c.badgeMode || "pause";
     $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
   }
   loadConfig();

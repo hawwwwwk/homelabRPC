@@ -53,6 +53,14 @@ func (o *OAuth) AuthorizeURL(state string) string {
 	return authorizeURL + "?" + q.Encode()
 }
 
+// User returns the linked account without refreshing its access token.
+func (o *OAuth) User() (tokens.User, bool) {
+	if t, ok := o.store.Get(); ok {
+		return t.User, true
+	}
+	return tokens.User{}, false
+}
+
 type tokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
@@ -61,12 +69,6 @@ type tokenResponse struct {
 	ExpiresIn    int    `json:"expires_in"`
 	Error        string `json:"error"`
 	Description  string `json:"error_description"`
-}
-
-type discordUser struct {
-	ID         string `json:"id"`
-	Username   string `json:"username"`
-	GlobalName string `json:"global_name"`
 }
 
 // HandleCallback exchanges an authorization code and persists the tokens.
@@ -135,11 +137,7 @@ func (o *OAuth) saveToken(ctx context.Context, tr *tokenResponse) error {
 		TokenType:    tr.TokenType,
 		Scope:        tr.Scope,
 		ExpiresAt:    time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second),
-		User: tokens.User{
-			ID:         user.ID,
-			Username:   user.Username,
-			GlobalName: user.GlobalName,
-		},
+		User:         *user,
 	}
 	if err := o.store.Set(t); err != nil {
 		return err
@@ -148,7 +146,7 @@ func (o *OAuth) saveToken(ctx context.Context, tr *tokenResponse) error {
 	return nil
 }
 
-func (o *OAuth) fetchUser(ctx context.Context, accessToken string) (*discordUser, error) {
+func (o *OAuth) fetchUser(ctx context.Context, accessToken string) (*tokens.User, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/users/@me", nil)
 	if err != nil {
 		return nil, err
@@ -163,7 +161,7 @@ func (o *OAuth) fetchUser(ctx context.Context, accessToken string) (*discordUser
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, fmt.Errorf("fetch user: %s: %s", resp.Status, body)
 	}
-	var u discordUser
+	var u tokens.User
 	if err := json.NewDecoder(resp.Body).Decode(&u); err != nil {
 		return nil, err
 	}

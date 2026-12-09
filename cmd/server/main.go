@@ -6,13 +6,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 	"github.com/hawwwwwk/homelabRPC/internal/discord"
+	"github.com/hawwwwwk/homelabRPC/internal/presence"
 	"github.com/hawwwwwk/homelabRPC/internal/settings"
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 	"github.com/hawwwwwk/homelabRPC/internal/tokens"
@@ -100,8 +99,13 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 	defer ticker.Stop()
 	var imageURL, imageAsset string
 	var retryImageAt time.Time
-	var pauseIcon string
-	var retryPauseAt time.Time
+	// the badges are small-image overlays; like cover art they go through
+	// the media proxy, raw urls don't resolve
+	badges := []badgeAsset{
+		{url: cfg.PauseIconURL},
+		{url: cfg.PlayIconURL},
+		{url: cfg.JellyfinIconURL},
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -116,9 +120,6 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				gw.SetActivity(nil)
 				continue
 			}
-			showProgress, showPaused := cfg.Presence()
-			formats := cfg.Formats()
-			listenHover := cfg.ListenHoverMode()
 			if np.ImageURL != imageURL {
 				imageURL, imageAsset = np.ImageURL, ""
 				retryImageAt = time.Time{}
@@ -133,133 +134,38 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				}
 				imageAsset = path
 			}
-			// the pause badge is a small-image overlay; like cover art it
-			// goes through the media proxy, raw urls don't resolve
-			if cfg.PauseIconURL != "" && pauseIcon == "" && time.Now().After(retryPauseAt) {
-				pauseCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				path, err := oauth.ResolveExternalAsset(pauseCtx, cfg.PauseIconURL)
-				cancel()
-				if err != nil {
-					log.Warn("discord pause icon lookup failed", "error", err)
-					retryPauseAt = time.Now().Add(time.Minute)
-				}
-				pauseIcon = path
+			for i := range badges {
+				badges[i].resolve(ctx, oauth, log)
 			}
-			gw.SetActivity(buildActivity(activityName(cfg, np), np, imageAsset, pauseIcon, showProgress, showPaused, formats, listenHover))
+			gw.SetActivity(presence.ForPlayback(cfg, np, imageAsset, presence.BadgeIcons{
+				Pause: badges[0].asset,
+				Play:  badges[1].asset,
+				Logo:  badges[2].asset,
+			}))
 		}
 	}
 }
 
-func activityName(cfg *config.Config, np *sources.NowPlaying) string {
-	if cfg.ActivityName != "" {
-		return cfg.ActivityName
-	}
-	// read under the config lock: the web ui can rewrite these at runtime
-	jellyfinWatching, jellyfinListening, _, _ := cfg.ActivityNames()
-	listening := np.MediaType == "Audio" || np.MediaType == "Music"
-	if listening {
-		return jellyfinListening
-	}
-	return jellyfinWatching
+// badgeAsset caches one resolved small-image badge. The urls come from config
+// and only change on restart, so one lookup per url is enough; failures retry
+// after a minute.
+type badgeAsset struct {
+	url   string
+	asset string
+	retry time.Time
 }
 
-func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon string, showProgress, showPaused bool, formats config.Formats, listenHover string) *discord.Activity {
-	// paused with the paused indicator turned off: clear the presence instead
-	// of publishing a stale one (SetActivity(nil) does that)
-	if np.Paused && !showPaused {
-		return nil
+func (b *badgeAsset) resolve(ctx context.Context, oauth *discord.OAuth, log *slog.Logger) {
+	if b.url == "" || b.asset != "" || time.Now().Before(b.retry) {
+		return
 	}
-	// the templates are optional: an empty one keeps the lines the source
-	// built, a filled one replaces details and/or state
-	listening := np.MediaType == "Audio" || np.MediaType == "Music"
-	details, state := np.Title, np.State
-	if listening {
-		if formats.ListenDetails != "" {
-			details = applyFormat(formats.ListenDetails, np)
-		}
-		if formats.ListenState != "" {
-			state = applyFormat(formats.ListenState, np)
-		}
-	} else {
-		if formats.WatchDetails != "" {
-			details = applyFormat(formats.WatchDetails, np)
-		}
-		if formats.WatchState != "" {
-			state = applyFormat(formats.WatchState, np)
-		}
+	resolveCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	path, err := oauth.ResolveExternalAsset(resolveCtx, b.url)
+	if err != nil {
+		log.Warn("discord badge icon lookup failed", "url", b.url, "error", err)
+		b.retry = time.Now().Add(time.Minute)
+		return
 	}
-	a := &discord.Activity{
-		Name:         name,
-		ActivityType: discord.ActivityTypeWatching,
-		Details:      details,
-		State:        state,
-		ImageURL:     np.ImageURL,
-	}
-	if listening {
-		a.ActivityType = discord.ActivityTypeListening
-	}
-	if np.Paused {
-		a.Details += " (paused)"
-		// freeze the progress bar at zero (00:00 / 00:00) instead of dropping
-		// timestamps entirely, so paused tracks don't show a ticking counter
-		if showProgress {
-			now := time.Now().UnixMilli()
-			a.Timestamps = &discord.Timestamps{Start: now, End: now}
-		}
-	} else if showProgress && !np.Start.IsZero() {
-		ts := &discord.Timestamps{Start: np.Start.UnixMilli()}
-		if np.Duration > 0 {
-			ts.End = np.Start.Add(np.Duration).UnixMilli()
-		}
-		a.Timestamps = ts
-	}
-	// small images render over the corner of the large image, so the pause
-	// badge only shows once cover art is available
-	var assets discord.Assets
-	hasAssets := false
-	if imageAsset != "" {
-		assets.LargeImage = imageAsset
-		// Discord renders large_text as the cover hover and, on listening
-		// cards, as a visible third line: one field, so the two always come
-		// as a pair and can't be set separately.
-		switch {
-		case !listening:
-			assets.LargeText = np.Title
-		case listenHover == "title":
-			assets.LargeText = np.Title
-		case listenHover == "album":
-			assets.LargeText = np.Album
-		}
-		hasAssets = true
-	}
-	if np.Paused && pauseIcon != "" {
-		assets.SmallImage = pauseIcon
-		assets.SmallText = "paused"
-		hasAssets = true
-	}
-	if hasAssets {
-		a.Assets = &assets
-	}
-	return a
-}
-
-// applyFormat substitutes the {placeholder} tags in a presence line template.
-// Values the source didn't report render as empty strings.
-func applyFormat(tpl string, np *sources.NowPlaying) string {
-	return strings.NewReplacer(
-		"{title}", np.Title,
-		"{episode_name}", np.EpisodeName,
-		"{artists}", np.Artists,
-		"{album}", np.Album,
-		"{season}", intOrEmpty(np.Season),
-		"{episode}", intOrEmpty(np.EpisodeNum),
-		"{year}", intOrEmpty(np.Year),
-	).Replace(tpl)
-}
-
-func intOrEmpty(n int) string {
-	if n == 0 {
-		return ""
-	}
-	return strconv.Itoa(n)
+	b.asset = path
 }

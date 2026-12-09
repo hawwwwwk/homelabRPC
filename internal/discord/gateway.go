@@ -68,7 +68,7 @@ type Gateway struct {
 
 	connected atomic.Bool
 	lastErr   atomic.Value // string
-	userName  atomic.Value // string
+	user      atomic.Pointer[tokens.User]
 }
 
 func NewGateway(oauth *OAuth, clientID string, debug bool, log *slog.Logger) *Gateway {
@@ -114,8 +114,18 @@ func (g *Gateway) LastError() string {
 	return ""
 }
 func (g *Gateway) UserName() string {
-	if v, ok := g.userName.Load().(string); ok {
-		return v
+	if user := g.user.Load(); user != nil {
+		if user.GlobalName != "" {
+			return user.GlobalName
+		}
+		return user.Username
+	}
+	return ""
+}
+
+func (g *Gateway) UserAvatar(id string) string {
+	if user := g.user.Load(); user != nil && user.ID == id {
+		return user.Avatar
 	}
 	return ""
 }
@@ -346,18 +356,10 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 			switch f.T {
 			case "READY":
 				var readyData struct {
-					User struct {
-						ID         string `json:"id"`
-						Username   string `json:"username"`
-						GlobalName string `json:"global_name"`
-					} `json:"user"`
+					User tokens.User `json:"user"`
 				}
 				if len(f.D) > 0 {
 					json.Unmarshal(f.D, &readyData)
-				}
-				name := readyData.User.GlobalName
-				if name == "" {
-					name = readyData.User.Username
 				}
 				g.mu.Lock()
 				g.conn = conn
@@ -369,10 +371,10 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 				if err != nil {
 					return fmt.Errorf("initial presence: %w", err)
 				}
-				g.userName.Store(name)
+				g.user.Store(&readyData.User)
 				g.connected.Store(true)
 				g.setErr("")
-				g.log.Info("gateway: connected", "user", name)
+				g.log.Info("gateway: connected", "user", g.UserName())
 			case "RESUMED":
 				g.log.Info("gateway: session resumed")
 			}

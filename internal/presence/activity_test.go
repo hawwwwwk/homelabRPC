@@ -1,4 +1,4 @@
-package main
+package presence
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ func TestBuildActivityPausedHasZeroedTimestamps(t *testing.T) {
 		MediaType: "Episode",
 	}
 	before := time.Now().UnixMilli()
-	a := buildActivity("Jellyfin", np, "", "", true, true, config.Formats{}, "off")
+	a := buildActivity("Jellyfin", np, "", BadgeIcons{}, "", true, true, config.Formats{}, "off")
 	after := time.Now().UnixMilli()
 	b, _ := json.Marshal(a)
 	t.Logf("paused activity json: %s", b)
@@ -50,7 +50,7 @@ func TestBuildActivityPausedHasZeroedTimestamps(t *testing.T) {
 func TestBuildActivityPausedSmallImage(t *testing.T) {
 	const iconURL = "https://example.com/pause.png"
 	np := &sources.NowPlaying{Title: "Some Show", Paused: true, MediaType: "Episode"}
-	a := buildActivity("Jellyfin", np, "mp:external/cover", iconURL, true, true, config.Formats{}, "off")
+	a := buildActivity("Jellyfin", np, "mp:external/cover", BadgeIcons{Pause: iconURL}, "", true, true, config.Formats{}, "off")
 	if a.Assets == nil {
 		t.Fatal("assets = nil; want cover + pause badge")
 	}
@@ -65,7 +65,7 @@ func TestBuildActivityPausedSmallImage(t *testing.T) {
 	}
 	// an unpaused activity never gets the badge, even with an icon configured
 	np.Paused = false
-	a = buildActivity("Jellyfin", np, "mp:external/cover", iconURL, true, true, config.Formats{}, "off")
+	a = buildActivity("Jellyfin", np, "mp:external/cover", BadgeIcons{Pause: iconURL}, "", true, true, config.Formats{}, "off")
 	if a.Assets != nil && a.Assets.SmallImage != "" {
 		t.Errorf("small image = %q; want none while playing", a.Assets.SmallImage)
 	}
@@ -75,12 +75,12 @@ func TestBuildActivityPausedSmallImage(t *testing.T) {
 // indicator turned off clears the presence instead of publishing it.
 func TestBuildActivityPausedToggleOff(t *testing.T) {
 	np := &sources.NowPlaying{Title: "Some Show", Paused: true, MediaType: "Episode"}
-	if a := buildActivity("Jellyfin", np, "mp:external/cover", "icon", true, false, config.Formats{}, "off"); a != nil {
+	if a := buildActivity("Jellyfin", np, "mp:external/cover", BadgeIcons{Pause: "icon"}, "", true, false, config.Formats{}, "off"); a != nil {
 		t.Errorf("activity = %+v; want nil (paused hidden)", a)
 	}
 	// unpaused items are unaffected by the toggle
 	np.Paused = false
-	if a := buildActivity("Jellyfin", np, "", "", true, false, config.Formats{}, "off"); a == nil {
+	if a := buildActivity("Jellyfin", np, "", BadgeIcons{}, "", true, false, config.Formats{}, "off"); a == nil {
 		t.Error("activity = nil; want the unpaused item still published")
 	}
 }
@@ -94,11 +94,11 @@ func TestBuildActivityProgressToggleOff(t *testing.T) {
 		Duration:  23 * time.Minute,
 		Start:     time.Now().Add(-3 * time.Minute),
 	}
-	if a := buildActivity("Jellyfin", np, "", "", false, true, config.Formats{}, "off"); a.Timestamps != nil {
+	if a := buildActivity("Jellyfin", np, "", BadgeIcons{}, "", false, true, config.Formats{}, "off"); a.Timestamps != nil {
 		t.Errorf("timestamps = %+v; want none while playing with progress off", a.Timestamps)
 	}
 	np.Paused = true
-	if a := buildActivity("Jellyfin", np, "", "", false, true, config.Formats{}, "off"); a.Timestamps != nil {
+	if a := buildActivity("Jellyfin", np, "", BadgeIcons{}, "", false, true, config.Formats{}, "off"); a.Timestamps != nil {
 		t.Errorf("timestamps = %+v; want none while paused with progress off", a.Timestamps)
 	} else if a.Details != "Some Show (paused)" {
 		t.Errorf("details = %q; want the paused suffix kept", a.Details)
@@ -142,7 +142,7 @@ func TestBuildActivityFormatTemplates(t *testing.T) {
 		ListenDetails: "{artists}",
 		ListenState:   "{album}",
 	}
-	a := buildActivity("Jellyfin", np, "", "", true, true, formats, "off")
+	a := buildActivity("Jellyfin", np, "", BadgeIcons{}, "", true, true, formats, "off")
 	if a.Details != "Aphex Twin" {
 		t.Errorf("details = %q; want the artists template", a.Details)
 	}
@@ -150,13 +150,13 @@ func TestBuildActivityFormatTemplates(t *testing.T) {
 		t.Errorf("state = %q; want the album template", a.State)
 	}
 	// empty templates leave the default lines alone
-	a = buildActivity("Jellyfin", np, "", "", true, true, config.Formats{}, "off")
+	a = buildActivity("Jellyfin", np, "", BadgeIcons{}, "", true, true, config.Formats{}, "off")
 	if a.Details != "Blue" || a.State != "Aphex Twin: Selected Ambient Works" {
 		t.Errorf("details/state = %q / %q; want the source defaults", a.Details, a.State)
 	}
 	// a listening template doesn't bleed into watching items
 	w := &sources.NowPlaying{Title: "Show", State: "S01E03", MediaType: "Episode"}
-	a = buildActivity("Jellyfin", w, "", "", true, true, config.Formats{
+	a = buildActivity("Jellyfin", w, "", BadgeIcons{}, "", true, true, config.Formats{
 		ListenDetails: "{title}",
 	}, "off")
 	if a.Details != "Show" {
@@ -174,7 +174,7 @@ func TestBuildActivityListeningArtworkOmitsLargeText(t *testing.T) {
 		MediaType: "Audio",
 	}
 	const cover = "mp:external/cover"
-	a := buildActivity("Jellyfin", np, cover, "", true, true, config.Formats{}, "off")
+	a := buildActivity("Jellyfin", np, cover, BadgeIcons{}, "", true, true, config.Formats{}, "off")
 	if a.Details != np.Title || a.State != np.State {
 		t.Fatalf("details/state = %q / %q; want %q / %q", a.Details, a.State, np.Title, np.State)
 	}
@@ -199,33 +199,75 @@ func TestBuildActivityListenHoverModes(t *testing.T) {
 	const cover = "mp:external/cover"
 
 	// off: cover only, no large_text
-	a := buildActivity("Jellyfin", np, cover, "", true, true, config.Formats{}, "off")
+	a := buildActivity("Jellyfin", np, cover, BadgeIcons{}, "", true, true, config.Formats{}, "off")
 	if a.Assets == nil || a.Assets.LargeText != "" {
 		t.Errorf("assets = %+v; want cover without large text", a.Assets)
 	}
 	// title: the track name
-	a = buildActivity("Jellyfin", np, cover, "", true, true, config.Formats{}, "title")
+	a = buildActivity("Jellyfin", np, cover, BadgeIcons{}, "", true, true, config.Formats{}, "title")
 	if a.Assets == nil || a.Assets.LargeText != "death rolL" {
 		t.Errorf("large text = %+v; want the track name", a.Assets)
 	}
 	// album: the album name
-	a = buildActivity("Jellyfin", np, cover, "", true, true, config.Formats{}, "album")
+	a = buildActivity("Jellyfin", np, cover, BadgeIcons{}, "", true, true, config.Formats{}, "album")
 	if a.Assets == nil || a.Assets.LargeText != "marroW" {
 		t.Errorf("large text = %+v; want the album name", a.Assets)
 	}
 	// album mode with no album reported: nothing to show, field stays empty
 	noAlbum := &sources.NowPlaying{Title: "single", MediaType: "Audio"}
-	a = buildActivity("Jellyfin", noAlbum, cover, "", true, true, config.Formats{}, "album")
+	a = buildActivity("Jellyfin", noAlbum, cover, BadgeIcons{}, "", true, true, config.Formats{}, "album")
 	if a.Assets == nil || a.Assets.LargeText != "" {
 		t.Errorf("assets = %+v; want no large text without an album", a.Assets)
 	}
 	// watching always hovers the title, whatever the listening preference is
 	w := &sources.NowPlaying{Title: "Show", MediaType: "Episode"}
 	for _, mode := range []string{"off", "title", "album"} {
-		a = buildActivity("Jellyfin", w, cover, "", true, true, config.Formats{}, mode)
+		a = buildActivity("Jellyfin", w, cover, BadgeIcons{}, "", true, true, config.Formats{}, mode)
 		if a.Assets == nil || a.Assets.LargeText != "Show" {
 			t.Errorf("mode %q: large text = %+v; want the title", mode, a.Assets)
 		}
+	}
+}
+
+// TestBuildActivityBadgeModes checks which small image each cover badge
+// preference picks, playing and paused, and that an unknown mode keeps the
+// historic pause-only behaviour.
+func TestBuildActivityBadgeModes(t *testing.T) {
+	icons := BadgeIcons{Pause: "pause-icon", Play: "play-icon", Logo: "jellyfin-icon"}
+	cover := "mp:external/cover"
+	cases := []struct {
+		mode       string
+		paused     bool
+		wantImage  string
+		wantText   string
+	}{
+		{"off", false, "", ""},
+		{"off", true, "", ""},
+		{"logo", false, "jellyfin-icon", "jellyfin"},
+		{"logo", true, "jellyfin-icon", "jellyfin"},
+		{"pause", false, "", ""},
+		{"pause", true, "pause-icon", "paused"},
+		{"playpause", false, "play-icon", "playing"},
+		{"playpause", true, "pause-icon", "paused"},
+		{"weird", false, "", ""},
+		{"weird", true, "pause-icon", "paused"},
+	}
+	for _, tc := range cases {
+		np := &sources.NowPlaying{Title: "Some Show", MediaType: "Episode", Paused: tc.paused}
+		a := buildActivity("Jellyfin", np, cover, icons, tc.mode, true, true, config.Formats{}, "off")
+		if a.Assets == nil {
+			t.Fatalf("mode %q paused %v: assets = nil", tc.mode, tc.paused)
+		}
+		if a.Assets.SmallImage != tc.wantImage || a.Assets.SmallText != tc.wantText {
+			t.Errorf("mode %q paused %v: small = %q/%q; want %q/%q",
+				tc.mode, tc.paused, a.Assets.SmallImage, a.Assets.SmallText, tc.wantImage, tc.wantText)
+		}
+	}
+	// a mode that wants a badge but has no icon configured stays clean
+	np := &sources.NowPlaying{Title: "Some Show", MediaType: "Episode"}
+	a := buildActivity("Jellyfin", np, cover, BadgeIcons{}, "logo", true, true, config.Formats{}, "off")
+	if a.Assets != nil && a.Assets.SmallImage != "" {
+		t.Errorf("small image = %q; want none without a logo icon", a.Assets.SmallImage)
 	}
 }
 

@@ -19,6 +19,15 @@ const defaultDiscordClientID = "1579962581974646997"
 // override with PAUSE_ICON_URL.
 const defaultPauseIconURL = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/pause.png"
 
+// defaultPlayIconURL and defaultJellyfinIconURL ship with the container too:
+// the play badge shown while playing in play/pause mode and the jellyfin logo
+// badge, also served from the repo's main branch. Override with PLAY_ICON_URL
+// and JELLYFIN_ICON_URL.
+const (
+	defaultPlayIconURL     = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/play.png"
+	defaultJellyfinIconURL = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/jellyfin.png"
+)
+
 // Version is the shipped client version, shown in the web ui. Bumped only
 // on branch merges or major changes, not every commit.
 const Version = "0.1.0"
@@ -36,6 +45,8 @@ const (
 	DefaultPollIntervalSeconds   = 5
 	DefaultListenArt             = "album"
 	DefaultListenHover           = "off"
+	// the cover badge preference: "off", "logo", "pause" or "playpause"
+	DefaultBadgeMode = "pause"
 	// the web ui shows these as the default template text; saving them
 	// unchanged maps back to an empty template so media without the
 	// placeholders (e.g. movies) keep their empty default lines
@@ -53,6 +64,8 @@ type Config struct {
 	DiscordRedirectURI  string
 	DiscordScopes       string
 	PauseIconURL        string // public image shown as the small image while paused
+	PlayIconURL         string // public play badge shown while playing in play/pause mode
+	JellyfinIconURL     string // public jellyfin logo badge
 	ActivityName        string
 	// nameMu guards the four per-source activity-name overrides below: the web
 	// ui rewrites them at runtime while the poll loop and status handlers read
@@ -69,11 +82,13 @@ type Config struct {
 	PollInterval          time.Duration
 	Debug                 bool
 
-	// toggleMu guards the two presence toggles below: the web ui rewrites
-	// them at runtime while the poll loop reads them, same deal as nameMu.
+	// toggleMu guards the presence toggles and the cover badge mode below:
+	// the web ui rewrites them at runtime while the poll loop reads them,
+	// same deal as nameMu.
 	toggleMu      sync.RWMutex
-	ShowProgress  bool // include playback timestamps in the presence
-	ShowPaused    bool // keep publishing presence while paused
+	ShowProgress  bool   // include playback timestamps in the presence
+	ShowPaused    bool   // keep publishing presence while paused
+	Badge         string // cover badge preference: "off", "logo", "pause" or "playpause"
 
 	// fmtMu guards the presence line templates and the listening artwork
 	// mode: the web ui rewrites them at runtime while the poll loop reads
@@ -106,6 +121,9 @@ func Load() (*Config, error) {
 		DiscordRedirectURI:    env("DISCORD_REDIRECT_URI", DefaultRedirectURI(listenAddr)),
 		DiscordScopes:         env("DISCORD_SCOPES", DefaultScopes),
 		PauseIconURL:          env("PAUSE_ICON_URL", defaultPauseIconURL),
+		PlayIconURL:           env("PLAY_ICON_URL", defaultPlayIconURL),
+		JellyfinIconURL:       env("JELLYFIN_ICON_URL", defaultJellyfinIconURL),
+		Badge:                 env("BADGE_MODE", DefaultBadgeMode),
 		ActivityName:          os.Getenv("ACTIVITY_NAME"),
 		JellyfinWatchingName:  env("JELLYFIN_WATCHING_NAME", DefaultJellyfinWatchingName),
 		JellyfinListeningName: env("JELLYFIN_LISTENING_NAME", DefaultJellyfinListeningName),
@@ -160,6 +178,27 @@ func (c *Config) SetPresence(showProgress, showPaused bool) {
 	defer c.toggleMu.Unlock()
 	c.ShowProgress = showProgress
 	c.ShowPaused = showPaused
+}
+
+// BadgeMode returns the cover badge preference ("off", "logo", "pause" or
+// "playpause"). The web ui can rewrite it at runtime while the poll loop
+// reads it, so callers go through here instead of touching the field.
+func (c *Config) BadgeMode() string {
+	c.toggleMu.RLock()
+	defer c.toggleMu.RUnlock()
+	return c.Badge
+}
+
+// SetBadgeMode replaces the cover badge preference under the config lock.
+func (c *Config) SetBadgeMode(mode string) {
+	c.toggleMu.Lock()
+	defer c.toggleMu.Unlock()
+	c.Badge = mode
+}
+
+// ValidBadgeMode reports whether mode is one of the known cover badge modes.
+func ValidBadgeMode(mode string) bool {
+	return mode == "off" || mode == "logo" || mode == "pause" || mode == "playpause"
 }
 
 // Formats returns the four presence line templates under the config lock.

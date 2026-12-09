@@ -44,6 +44,7 @@ type GeneralSettings struct {
 	ListenStateFormat   *string `json:"listen_state_format,omitempty"`
 	ListenArt           *string `json:"listen_art,omitempty"`
 	ListenHover         *string `json:"listen_hover,omitempty"`
+	BadgeMode           *string `json:"badge_mode,omitempty"`
 }
 
 // Apply overrides the given config with every non-empty setting, mirroring
@@ -105,6 +106,9 @@ func (g GeneralSettings) Apply(c *config.Config) {
 	}
 	if g.ListenHover != nil {
 		c.ListenHover = *g.ListenHover
+	}
+	if g.BadgeMode != nil {
+		c.Badge = *g.BadgeMode
 	}
 }
 

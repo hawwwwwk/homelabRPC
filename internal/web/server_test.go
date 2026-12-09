@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -482,6 +483,74 @@ func TestHandleSettingsListenHoverLive(t *testing.T) {
 	}
 	if got := cfg.ListenHoverMode(); got != "album" {
 		t.Errorf("live hover mode = %q; want untouched album after the rejected save", got)
+	}
+}
+
+func TestSaveSettingsUpdatesPlaybackPreviewBeforeNextPoll(t *testing.T) {
+	var sessions atomic.Int32
+	jellyfin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions":
+			sessions.Add(1)
+			_, _ = w.Write([]byte(`[{
+				"Id":"player","PlayState":{"IsPaused":true},"NowPlayingItem":{
+					"Id":"track","Type":"Audio","Name":"Track","Album":"Album",
+					"Artists":["Artist"],"ArtistItems":[{"Id":"artist"}]
+				}
+			}]`))
+		case "/Items/artist/Images/Primary":
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer jellyfin.Close()
+	cfg := &config.Config{
+		JellyfinURL: jellyfin.URL, JellyfinListeningName: "Jellyfin",
+		ShowPaused: true, ShowProgress: true, ListenArt: "album",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.Default()
+	oauth := discord.NewOAuth(cfg, store, log)
+	gw := discord.NewGateway(oauth, "client-id", false, log)
+	gw.SetActivity(&discord.Activity{Name: "old presence", Details: "old title"})
+	jelly := sources.NewJellyfin(cfg, log)
+	if _, err := jelly.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	handler := New(cfg, oauth, gw, jelly, prefs, log).Handler()
+	save := func(body string) *activityPreview {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("save status = %d: %s", rec.Code, rec.Body)
+		}
+		var status viewData
+		if err := json.Unmarshal(rec.Body.Bytes(), &status); err != nil {
+			t.Fatal(err)
+		}
+		return status.Activity
+	}
+
+	a := save(`{"jellyfinListeningName":"Music","listenDetailsFormat":"{artists}: {title}","listenStateFormat":"{artists}","listenArt":"artist","listenHover":"album","showProgress":false}`)
+	if a == nil || a.Heading != "Listening to Music" || a.Details != "Artist: Track (paused)" ||
+		a.State != "Artist" || a.CoverText != "Album" || a.Timestamps != nil ||
+		a.CoverURL != jellyfin.URL+"/Items/artist/Images/Primary?maxWidth=512" {
+		t.Errorf("preview after save = %+v", a)
+	}
+	if a := save(`{"showPaused":false}`); a != nil {
+		t.Errorf("hidden paused activity = %+v; want no preview", a)
+	}
+	if got := sessions.Load(); got != 1 {
+		t.Errorf("Jellyfin session requests = %d; want only the initial poll", got)
 	}
 }
 

@@ -11,11 +11,15 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 	"github.com/hawwwwwk/homelabRPC/internal/discord"
+	"github.com/hawwwwwk/homelabRPC/internal/presence"
 	"github.com/hawwwwwk/homelabRPC/internal/settings"
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 )
@@ -31,6 +35,7 @@ type Server struct {
 	settings *settings.Store
 	log      *slog.Logger
 	tmpl     *template.Template
+	saveMu   sync.Mutex // serializes merging, persisting and applying settings
 	// restart is invoked after saving general config. env-level values can't
 	// be hot-swapped safely, so main cancels the context and docker restarts
 	// the container with the new settings.json overrides applied.
@@ -70,19 +75,34 @@ func (s *Server) Handler() http.Handler {
 }
 
 type viewData struct {
-	Linked        bool   `json:"linked"`
-	UserName      string `json:"userName"`
-	GatewayUp     bool   `json:"gatewayUp"`
-	LastError     string `json:"lastError"`
-	JellyfinOK    bool   `json:"jellyfinOK"`
-	JellyfinURL   string `json:"jellyfinURL"`
-	ArtPreference string `json:"artPreference"`
-	ActivityName  string `json:"activityName"`
-	ActivityLine  string `json:"activityLine"`
-	ActivityImage string `json:"activityImage"`
-	Version       string `json:"version"`
-	GwState       string `json:"gwState"`
-	JfState       string `json:"jfState"`
+	Linked        bool             `json:"linked"`
+	UserName      string           `json:"userName"`
+	UserAvatar    string           `json:"userAvatar"`
+	GatewayUp     bool             `json:"gatewayUp"`
+	LastError     string           `json:"lastError"`
+	JellyfinOK    bool             `json:"jellyfinOK"`
+	JellyfinURL   string           `json:"jellyfinURL"`
+	ArtPreference string           `json:"artPreference"`
+	ActivityName  string           `json:"activityName"`
+	ActivityLine  string           `json:"activityLine"`
+	ActivityImage string           `json:"activityImage"`
+	Activity      *activityPreview `json:"activity"`
+	Version       string           `json:"version"`
+	GwState       string           `json:"gwState"`
+	JfState       string           `json:"jfState"`
+}
+
+type activityPreview struct {
+	Listening  bool                `json:"listening"`
+	Heading    string              `json:"heading"`
+	Name       string              `json:"name"`
+	Details    string              `json:"details"`
+	State      string              `json:"state"`
+	CoverURL   string              `json:"coverUrl"`
+	CoverText  string              `json:"coverText"`
+	BadgeURL   string              `json:"badgeUrl"`
+	BadgeText  string              `json:"badgeText"`
+	Timestamps *discord.Timestamps `json:"timestamps"`
 }
 
 // startupGrace is how long after boot a disconnected status is treated as
@@ -118,11 +138,22 @@ func (s *Server) statusData(ctx context.Context) viewData {
 		ActivityName:  name,
 		Version:       config.Version,
 	}
-	if t, err := s.oauth.Token(ctx); err == nil && t != nil {
+	if user, ok := s.oauth.User(); ok {
 		d.Linked = true
-		d.UserName = t.User.GlobalName
+		d.UserName = user.GlobalName
 		if d.UserName == "" {
-			d.UserName = t.User.Username
+			d.UserName = user.Username
+		}
+		avatar := s.gw.UserAvatar(user.ID)
+		if avatar == "" {
+			avatar = user.Avatar
+		}
+		if id, err := strconv.ParseUint(user.ID, 10, 64); err == nil {
+			if avatar != "" {
+				d.UserAvatar = fmt.Sprintf("https://cdn.discordapp.com/avatars/%d/%s.png?size=64", id, url.PathEscape(avatar))
+			} else {
+				d.UserAvatar = fmt.Sprintf("https://cdn.discordapp.com/embed/avatars/%d.png", (id>>22)%6)
+			}
 		}
 	}
 	d.GatewayUp = s.gw.Connected()
@@ -130,16 +161,46 @@ func (s *Server) statusData(ctx context.Context) viewData {
 	uptime := time.Since(s.startedAt)
 	d.GwState = dotState(d.GatewayUp, uptime)
 	d.JfState = dotState(d.JellyfinOK, uptime)
-	if a := s.gw.CurrentActivity(); a != nil {
+	np := s.jelly.CurrentPlayback(ctx)
+	if np == nil {
+		return d
+	}
+	// the preview shows the badges as direct urls, no media proxy needed
+	icons := presence.BadgeIcons{
+		Pause: s.cfg.PauseIconURL,
+		Play:  s.cfg.PlayIconURL,
+		Logo:  s.cfg.JellyfinIconURL,
+	}
+	if a := presence.ForPlayback(s.cfg, np, np.ImageURL, icons); a != nil {
 		kind := "Watching"
-		if a.ActivityType == discord.ActivityTypeListening {
+		heading := "Watching"
+		listening := a.ActivityType == discord.ActivityTypeListening
+		if listening {
 			kind = "Listening"
+			heading = "Listening to"
 		}
 		d.ActivityLine = kind + ": " + a.Details
 		if a.State != "" {
 			d.ActivityLine += " (" + a.State + ")"
 		}
 		d.ActivityImage = a.ImageURL
+		preview := &activityPreview{
+			Listening:  listening,
+			Heading:    heading + " " + a.Name,
+			Name:       a.Name,
+			Details:    a.Details,
+			State:      a.State,
+			Timestamps: a.Timestamps,
+		}
+		if a.Assets != nil && a.Assets.LargeImage != "" {
+			preview.CoverURL = a.ImageURL
+			preview.CoverText = a.Assets.LargeText
+			if a.Assets.SmallImage != "" {
+				preview.BadgeURL = a.Assets.SmallImage
+				preview.BadgeText = a.Assets.SmallText
+			}
+		}
+		d.Activity = preview
 	}
 	return d
 }
@@ -177,11 +238,14 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		ListenStateFormat     *string `json:"listenStateFormat"`
 		ListenArt             *string `json:"listenArt"`
 		ListenHover           *string `json:"listenHover"`
+		BadgeMode             *string `json:"badgeMode"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	// merge into the stored settings so saving every setting doesn't wipe
 	// fields this request didn't mention
 	merged := s.settings.Get()
@@ -245,6 +309,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		merged.General.ListenHover = req.ListenHover
 	}
+	if req.BadgeMode != nil {
+		if !config.ValidBadgeMode(*req.BadgeMode) {
+			http.Error(w, fmt.Sprintf("unknown cover badge mode %q", *req.BadgeMode), http.StatusBadRequest)
+			return
+		}
+		merged.General.BadgeMode = req.BadgeMode
+	}
 	if err := s.settings.Set(merged); err != nil {
 		s.log.Error("save settings", "error", err)
 		http.Error(w, "could not save settings", http.StatusInternalServerError)
@@ -294,6 +365,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if req.ListenHover != nil {
 		s.cfg.SetListenHoverMode(*req.ListenHover)
 	}
+	if req.BadgeMode != nil {
+		s.cfg.SetBadgeMode(*req.BadgeMode)
+	}
 	if req.ArtPreference != "" {
 		// validated above so this cannot fail; applied only after the write
 		// succeeded to keep settings.json and the runtime in sync
@@ -301,8 +375,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("art preference saved but not applied", "error", err)
 		}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(s.statusData(r.Context()))
+	s.handleStatus(w, r)
 }
 
 // configView is what the general settings UI gets. Secret values are never
@@ -329,6 +402,7 @@ type configView struct {
 	ListenStateFormat     string       `json:"listenStateFormat"`
 	ListenArt             string       `json:"listenArt"`
 	ListenHover           string       `json:"listenHover"`
+	BadgeMode             string       `json:"badgeMode"`
 	Defaults              defaultsview `json:"defaults"`
 }
 
@@ -371,6 +445,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		ListenStateFormat:     formats.ListenState,
 		ListenArt:             s.cfg.ListenArtMode(),
 		ListenHover:           s.cfg.ListenHoverMode(),
+		BadgeMode:             s.cfg.BadgeMode(),
 		Defaults: defaultsview{
 			DiscordRedirectURI:    config.DefaultRedirectURI(s.cfg.ListenAddr),
 			DiscordScopes:         config.DefaultScopes,
@@ -413,6 +488,8 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "poll interval must not be negative", http.StatusBadRequest)
 		return
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	merged := s.settings.Get()
 	assign := func(dst *string, src *string) {
 		if src != nil && *src != "" {

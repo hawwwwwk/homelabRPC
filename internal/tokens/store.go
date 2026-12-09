@@ -12,6 +12,7 @@ type User struct {
 	ID         string `json:"id"`
 	Username   string `json:"username"`
 	GlobalName string `json:"global_name"`
+	Avatar     string `json:"avatar,omitempty"`
 }
 
 type StoredToken struct {
