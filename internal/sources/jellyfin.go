@@ -1,15 +1,24 @@
 package sources
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/jpeg" // needed so image.Decode accepts jellyfin jpegs
+	"image/png"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/image/draw"
 
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 )
@@ -19,7 +28,7 @@ type NowPlaying struct {
 	Title     string // main line (movie/series/track name)
 	State     string // secondary line (episode info, artist...)
 	MediaType string // jellyfin item type: Movie, Episode, Audio, ...
-	ImageURL  string // absolute url to primary artwork
+	ImageURL  string // absolute url to artwork (padded series poster for episodes)
 	Start     time.Time
 	Duration  time.Duration
 	Paused    bool
@@ -36,14 +45,64 @@ type Source struct {
 	lastItem     string
 	lastPosition time.Duration
 	lastStart    time.Time
+	artPref      string
+	imgCache     map[string]string   // series id -> resolved "type|tag" key
+	artCache     map[string]artEntry // "series id|tag" -> padded png
+}
+
+// artPreferences maps a user-facing artwork preference to the jellyfin image
+// types it tries, in order. The first match wins; the rest are fallbacks.
+var artPreferences = map[string][]string{
+	"poster":   {"Primary", "Banner", "Thumb", "Backdrop"},
+	"banner":   {"Banner", "Primary", "Thumb", "Backdrop"},
+	"thumb":    {"Thumb", "Backdrop", "Primary", "Banner"},
+	"backdrop": {"Backdrop", "Thumb", "Primary", "Banner"},
+}
+
+const defaultArtPreference = "backdrop"
+
+type artEntry struct {
+	data  []byte
+	ctype string
 }
 
 func NewJellyfin(cfg *config.Config, log *slog.Logger) *Source {
 	return &Source{
-		cfg:    cfg,
-		client: &http.Client{Timeout: 10 * time.Second},
-		log:    log,
+		cfg:      cfg,
+		client:   &http.Client{Timeout: 10 * time.Second},
+		log:      log,
+		artPref:  defaultArtPreference,
+		imgCache: make(map[string]string),
+		artCache: make(map[string]artEntry),
 	}
+}
+
+// ArtPreference returns the configured artwork preference (poster, banner,
+// thumb or backdrop).
+func (s *Source) ArtPreference() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.artPref
+}
+
+// ValidArtPreference reports whether pref is one of the known artwork
+// preferences (poster, banner, thumb, backdrop).
+func ValidArtPreference(pref string) bool {
+	_, ok := artPreferences[pref]
+	return ok
+}
+
+// SetArtPreference switches the artwork preference and drops the resolved
+// artwork cache so the next poll re-resolves with the new order.
+func (s *Source) SetArtPreference(pref string) error {
+	if _, ok := artPreferences[pref]; !ok {
+		return fmt.Errorf("unknown artwork preference %q", pref)
+	}
+	s.mu.Lock()
+	s.artPref = pref
+	s.imgCache = make(map[string]string)
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *Source) Healthy() bool {
@@ -56,17 +115,27 @@ type item struct {
 	ID            string   `json:"Id"`
 	Name          string   `json:"Name"`
 	Type          string   `json:"Type"`
+	SeriesId      string   `json:"SeriesId"`
 	SeriesName    string   `json:"SeriesName"`
 	IndexNumber   *int     `json:"IndexNumber"`
 	EpisodeNumber *int     `json:"EpisodeNumber"`
+	SeasonNumber  *int     `json:"ParentIndexNumber"`
 	RunTimeTicks  int64    `json:"RunTimeTicks"`
 	Artists       []string `json:"Artists"`
 	Album         string   `json:"Album"`
 }
 
+type itemImage struct {
+	ImageType string `json:"ImageType"`
+	ImageTag  string `json:"ImageTag"`
+}
+
 type session struct {
-	ID   string `json:"Id"`
-	User struct {
+	ID string `json:"Id"`
+	// jellyfin sends the user as a flat UserName string; older responses
+	// (and some proxies) only include the User object, so both are accepted
+	UserName string `json:"UserName"`
+	User     struct {
 		Name string `json:"Name"`
 	} `json:"User"`
 	NowPlayingItem item `json:"NowPlayingItem"`
@@ -107,8 +176,11 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 	bestIdx := -1
 	var bestActivity time.Time
 	for i := range sessions {
-		if s.cfg.JellyfinUsername != "" &&
-			!strings.EqualFold(sessions[i].User.Name, s.cfg.JellyfinUsername) {
+		name := sessions[i].UserName
+		if name == "" {
+			name = sessions[i].User.Name
+		}
+		if s.cfg.JellyfinUsername != "" && !strings.EqualFold(name, s.cfg.JellyfinUsername) {
 			continue
 		}
 		if sessions[i].NowPlayingItem.ID == "" {
@@ -135,7 +207,7 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 		MediaType: it.Type,
 		Title:     it.Name,
 		State:     stateLine(it),
-		ImageURL:  fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ID),
+		ImageURL:  s.resolveArtwork(ctx, it),
 		Duration:  dur,
 		Paused:    sess.PlayState.IsPaused,
 	}
@@ -169,25 +241,331 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 	return np, nil
 }
 
+// resolveArtwork picks the artwork url for an item. Episodes use the series
+// artwork following the configured preference (cached per series), everything
+// else uses the item's primary image. Falls back to the episode's own primary
+// if the lookup finds nothing.
+//
+// When PublicArtURL is set, episode artwork is served through our own /art
+// endpoint, which pads the image onto a square transparent canvas so Discord's
+// client-side crop does not mangle it.
+func (s *Source) resolveArtwork(ctx context.Context, it item) string {
+	fallback := fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ID)
+	if it.Type != "Episode" || it.SeriesId == "" {
+		return fallback
+	}
+
+	s.mu.Lock()
+	cached, ok := s.imgCache[it.SeriesId]
+	s.mu.Unlock()
+	if ok {
+		if cached != "" {
+			return s.artworkURL(it.SeriesId, cached)
+		}
+		return fallback
+	}
+
+	imgType, tag, ok := s.fetchSeriesImage(ctx, it.SeriesId)
+	key := imgType + "|" + tag
+	result := fallback
+	if key != "|" {
+		result = s.artworkURL(it.SeriesId, key)
+	}
+
+	if ok {
+		s.mu.Lock()
+		if len(s.imgCache) >= 64 {
+			s.imgCache = make(map[string]string, 64)
+		}
+		s.imgCache[it.SeriesId] = key
+		s.mu.Unlock()
+	}
+	return result
+}
+
+// artworkURL builds the url discord should fetch for a series artwork entry
+// ("type|tag"), either through our padding endpoint or straight from jellyfin.
+func (s *Source) artworkURL(seriesID, key string) string {
+	imgType, tag, _ := strings.Cut(key, "|")
+	if s.cfg.PublicArtURL != "" {
+		return fmt.Sprintf("%s/art/%s?tag=%s", s.cfg.PublicArtURL, seriesID, tag)
+	}
+	return fmt.Sprintf("%s/Items/%s/Images/%s?maxWidth=512&tag=%s",
+		s.cfg.JellyfinURL, seriesID, imgType, tag)
+}
+
+// previewSeriesID is "BNA: Brand New Animal", the fixed sample series the web
+// UI uses to preview what each artwork preference looks like.
+const previewSeriesID = "a401166244eb55a0f2b156956e6df66d"
+
+// fetchSeriesImage looks up the series artwork following the configured
+// preference order. The bool reports whether the lookup completed, so
+// transient failures are not cached.
+func (s *Source) fetchSeriesImage(ctx context.Context, seriesID string) (string, string, bool) {
+	imgs, ok := s.listSeriesImages(ctx, seriesID)
+	if !ok {
+		return "", "", false
+	}
+
+	// walk the configured preference order, first match wins
+	s.mu.Lock()
+	order := artPreferences[s.artPref]
+	s.mu.Unlock()
+	for _, want := range order {
+		for _, im := range imgs {
+			if im.ImageType == want {
+				return im.ImageType, im.ImageTag, true
+			}
+		}
+	}
+	return "", "", true
+}
+
+// listSeriesImages returns the image list for a series. The bool reports
+// whether the request completed, so transient failures can be distinguished
+// from "this series genuinely has no images".
+func (s *Source) listSeriesImages(ctx context.Context, seriesID string) ([]itemImage, bool) {
+	url := fmt.Sprintf("%s/Items/%s/Images", s.cfg.JellyfinURL, seriesID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, false
+	}
+	req.Header.Set("Authorization", `MediaBrowser Token="`+s.cfg.JellyfinAPIKey+`"`)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		s.log.Warn("jellyfin image lookup", "series", seriesID, "error", err)
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		s.log.Warn("jellyfin image lookup", "series", seriesID, "status", resp.Status)
+		return nil, false
+	}
+
+	var imgs []itemImage
+	if err := json.NewDecoder(resp.Body).Decode(&imgs); err != nil {
+		s.log.Warn("jellyfin image decode", "series", seriesID, "error", err)
+		return nil, false
+	}
+	return imgs, true
+}
+
+// previewSize is the max width of the small sample images served to the web
+// UI preview box. Small on purpose: the box is just a taste of the artwork.
+const previewSize = 240
+
+// PreviewImage returns a small sample image for the given artwork preference,
+// pulled from the fixed sample series and following the same fallback order
+// as real artwork resolution. Results are cached under DATA_DIR/previews so
+// restarts don't re-download them.
+func (s *Source) PreviewImage(ctx context.Context, pref string) ([]byte, string, error) {
+	order, ok := artPreferences[pref]
+	if !ok {
+		return nil, "", fmt.Errorf("unknown artwork preference %q", pref)
+	}
+	if data, ctype, ok := s.readPreviewCache(pref); ok {
+		return data, ctype, nil
+	}
+	imgs, ok := s.listSeriesImages(ctx, previewSeriesID)
+	if !ok {
+		return nil, "", fmt.Errorf("jellyfin image lookup failed")
+	}
+	for _, want := range order {
+		for _, im := range imgs {
+			if im.ImageType == want {
+				data, ctype, err := s.fetchImageBytes(ctx, previewSeriesID, im.ImageType, im.ImageTag, previewSize)
+				if err != nil {
+					return nil, "", err
+				}
+				s.writePreviewCache(pref, data, ctype)
+				return data, ctype, nil
+			}
+		}
+	}
+	return nil, "", fmt.Errorf("no sample artwork for preference %q", pref)
+}
+
+// previewPath is the disk cache file for a preference's sample image. The
+// pref is validated against artPreferences before reaching here, so it can
+// never contain path tricks.
+func (s *Source) previewPath(pref, ext string) string {
+	return filepath.Join(s.cfg.DataDir, "previews", pref+ext)
+}
+
+func (s *Source) readPreviewCache(pref string) ([]byte, string, bool) {
+	if s.cfg.DataDir == "" {
+		return nil, "", false
+	}
+	data, err := os.ReadFile(s.previewPath(pref, ".img"))
+	if err != nil {
+		return nil, "", false
+	}
+	ctype, err := os.ReadFile(s.previewPath(pref, ".ctype"))
+	if err != nil || len(ctype) == 0 {
+		return nil, "", false
+	}
+	return data, string(ctype), true
+}
+
+func (s *Source) writePreviewCache(pref string, data []byte, ctype string) {
+	if s.cfg.DataDir == "" {
+		return
+	}
+	dir := filepath.Dir(s.previewPath(pref, ".img"))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		s.log.Warn("preview cache dir", "error", err)
+		return
+	}
+	if err := os.WriteFile(s.previewPath(pref, ".img"), data, 0o600); err != nil {
+		s.log.Warn("preview cache write", "pref", pref, "error", err)
+		return
+	}
+	_ = os.WriteFile(s.previewPath(pref, ".ctype"), []byte(ctype), 0o600)
+}
+
+// artSize is the square canvas the artwork is padded onto. Discord recommends
+// 1024x1024 for rich presence assets and crops non-square images.
+const artSize = 1024
+
+// SeriesArtworkPNG returns the series artwork (following the configured
+// preference order) padded onto a square transparent canvas, so Discord's
+// client-side crop shows the whole image instead of a mangled slice. If the
+// image cannot be decoded, the original bytes are returned unchanged. Results
+// are cached per series and image tag.
+func (s *Source) SeriesArtworkPNG(ctx context.Context, seriesID string) ([]byte, string, error) {
+	imgType, tag, ok := s.fetchSeriesImage(ctx, seriesID)
+	if !ok || imgType == "" {
+		return nil, "", fmt.Errorf("no artwork for series %s", seriesID)
+	}
+
+	key := seriesID + "|" + tag
+	s.mu.Lock()
+	hit, cached := s.artCache[key]
+	s.mu.Unlock()
+	if cached {
+		return hit.data, hit.ctype, nil
+	}
+
+	data, ctype, err := s.fetchImageBytes(ctx, seriesID, imgType, tag, artSize)
+	if err != nil {
+		return nil, "", err
+	}
+	if padded, perr := padSquarePNG(data); perr == nil {
+		data, ctype = padded, "image/png"
+	} else {
+		s.log.Warn("artwork padding failed, serving original", "series", seriesID, "error", perr)
+	}
+
+	s.mu.Lock()
+	if len(s.artCache) >= 64 {
+		s.artCache = make(map[string]artEntry, 64)
+	}
+	s.artCache[key] = artEntry{data: data, ctype: ctype}
+	s.mu.Unlock()
+	return data, ctype, nil
+}
+
+func (s *Source) fetchImageBytes(ctx context.Context, seriesID, imgType, tag string, maxWidth int) ([]byte, string, error) {
+	url := fmt.Sprintf("%s/Items/%s/Images/%s?maxWidth=%d&tag=%s",
+		s.cfg.JellyfinURL, seriesID, imgType, maxWidth, tag)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", `MediaBrowser Token="`+s.cfg.JellyfinAPIKey+`"`)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("jellyfin artwork download: %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	ctype := resp.Header.Get("Content-Type")
+	if ctype == "" {
+		ctype = "image/jpeg"
+	}
+	return data, ctype, nil
+}
+
+// padSquarePNG fits an image onto a 1024x1024 transparent canvas without
+// cropping or distorting it: wide banners get transparent bars above and
+// below, tall posters get them on the sides.
+func padSquarePNG(src []byte) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(src))
+	if err != nil {
+		return nil, err
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return nil, fmt.Errorf("empty image")
+	}
+
+	scaled := img
+	if w > artSize || h > artSize {
+		scale := math.Min(float64(artSize)/float64(w), float64(artSize)/float64(h))
+		nw, nh := max(int(float64(w)*scale), 1), max(int(float64(h)*scale), 1)
+		out := image.NewNRGBA(image.Rect(0, 0, nw, nh))
+		draw.CatmullRom.Scale(out, out.Bounds(), img, b, draw.Src, nil)
+		scaled = out
+	}
+
+	sb := scaled.Bounds()
+	sw, sh := sb.Dx(), sb.Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, artSize, artSize))
+	ox, oy := (artSize-sw)/2, (artSize-sh)/2
+	draw.Draw(dst, image.Rect(ox, oy, ox+sw, oy+sh), scaled, sb.Min, draw.Src)
+
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dst); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 func stateLine(it item) string {
 	switch it.Type {
 	case "Episode":
-		if it.IndexNumber != nil && it.EpisodeNumber != nil {
-			ep := fmt.Sprintf("S%02dE%02d", *it.IndexNumber, *it.EpisodeNumber)
+		// jellyfin is inconsistent about which number fields it fills: some
+		// servers report EpisodeNumber, others only IndexNumber + season.
+		episode := it.EpisodeNumber
+		if episode == nil {
+			episode = it.IndexNumber
+		}
+		season := it.SeasonNumber
+		if season == nil {
+			season = it.IndexNumber
+		}
+		if episode != nil {
+			ep := fmt.Sprintf("S%dE%d", derefOr(season, *episode), *episode)
 			if it.Name != "" {
-				return ep + " · " + it.Name
+				return ep + " " + it.Name
 			}
 			return ep
 		}
 	case "Audio":
 		if len(it.Artists) > 0 {
 			if it.Album != "" {
-				return strings.Join(it.Artists, ", ") + " · " + it.Album
+				return strings.Join(it.Artists, ", ") + ": " + it.Album
 			}
 			return strings.Join(it.Artists, ", ")
 		}
 	}
 	return ""
+}
+
+func derefOr(v *int, fallback int) int {
+	if v != nil {
+		return *v
+	}
+	return fallback
 }
 
 func (s *Source) setHealthy(b bool) {
