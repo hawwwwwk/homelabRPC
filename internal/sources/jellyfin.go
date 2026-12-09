@@ -32,6 +32,15 @@ type NowPlaying struct {
 	Start     time.Time
 	Duration  time.Duration
 	Paused    bool
+
+	// structured bits the presence line templates can reference; zero values
+	// mean "not reported" and render as empty strings
+	Artists     string // comma-joined artist names
+	Album       string
+	Year        int
+	Season      int
+	EpisodeNum  int
+	EpisodeName string
 }
 
 type Source struct {
@@ -92,6 +101,12 @@ func ValidArtPreference(pref string) bool {
 	return ok
 }
 
+// ValidListenArt reports whether mode is one of the known listening artwork
+// modes (album art or artist photo).
+func ValidListenArt(mode string) bool {
+	return mode == "album" || mode == "artist"
+}
+
 // SetArtPreference switches the artwork preference and drops the resolved
 // artwork cache so the next poll re-resolves with the new order.
 func (s *Source) SetArtPreference(pref string) error {
@@ -123,6 +138,16 @@ type item struct {
 	RunTimeTicks  int64    `json:"RunTimeTicks"`
 	Artists       []string `json:"Artists"`
 	Album         string   `json:"Album"`
+	// artist ids let us pull the artist photo; jellyfin sends these on audio
+	// items as ArtistItems
+	ArtistItems []artistRef `json:"ArtistItems"`
+	// ProductionYear is only set on some items; nil means unknown
+	ProductionYear *int `json:"ProductionYear"`
+}
+
+type artistRef struct {
+	ID   string `json:"Id"`
+	Name string `json:"Name"`
 }
 
 type itemImage struct {
@@ -214,6 +239,30 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 	if it.Type == "Episode" && it.SeriesName != "" {
 		np.Title = it.SeriesName
 	}
+	// structured mirror of the item for the presence line templates
+	np.Artists = strings.Join(it.Artists, ", ")
+	np.Album = it.Album
+	if it.ProductionYear != nil {
+		np.Year = *it.ProductionYear
+	}
+	// same fallbacks stateLine uses: some servers only fill IndexNumber
+	season := it.SeasonNumber
+	if season == nil {
+		season = it.IndexNumber
+	}
+	episode := it.EpisodeNumber
+	if episode == nil {
+		episode = it.IndexNumber
+	}
+	if season != nil {
+		np.Season = *season
+	}
+	if episode != nil {
+		np.EpisodeNum = *episode
+	}
+	if it.Type == "Episode" {
+		np.EpisodeName = it.Name
+	}
 
 	// Keep the timer stable between progress reports and re-anchor after a
 	// seek or resume. Small differences from client reporting lag are normal.
@@ -251,6 +300,12 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 // client-side crop does not mangle it.
 func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 	fallback := fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ID)
+	// music can show the artist photo instead of the album cover; fall back
+	// to the album art when jellyfin doesn't report an artist id
+	if it.Type == "Audio" && s.cfg.ListenArtMode() == "artist" &&
+		len(it.ArtistItems) > 0 && it.ArtistItems[0].ID != "" {
+		return fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ArtistItems[0].ID)
+	}
 	if it.Type != "Episode" || it.SeriesId == "" {
 		return fallback
 	}
@@ -549,7 +604,7 @@ func stateLine(it item) string {
 		if episode != nil {
 			ep := fmt.Sprintf("S%dE%d", derefOr(season, *episode), *episode)
 			if it.Name != "" {
-				return ep + " " + it.Name
+				return ep + " | " + it.Name
 			}
 			return ep
 		}

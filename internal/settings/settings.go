@@ -36,6 +36,13 @@ type GeneralSettings struct {
 	// "not set", which keeps the shipped default (on)
 	ShowProgress *bool `json:"show_progress,omitempty"`
 	ShowPaused   *bool `json:"show_paused,omitempty"`
+	// pointers for the same reason: an empty string is a valid value (it
+	// means "default lines"), so nil has to mean "not set" instead
+	WatchDetailsFormat  *string `json:"watch_details_format,omitempty"`
+	WatchStateFormat    *string `json:"watch_state_format,omitempty"`
+	ListenDetailsFormat *string `json:"listen_details_format,omitempty"`
+	ListenStateFormat   *string `json:"listen_state_format,omitempty"`
+	ListenArt           *string `json:"listen_art,omitempty"`
 }
 
 // Apply overrides the given config with every non-empty setting, mirroring
@@ -79,6 +86,21 @@ func (g GeneralSettings) Apply(c *config.Config) {
 	}
 	if g.ShowPaused != nil {
 		c.ShowPaused = *g.ShowPaused
+	}
+	if g.WatchDetailsFormat != nil {
+		c.WatchDetailsFormat = *g.WatchDetailsFormat
+	}
+	if g.WatchStateFormat != nil {
+		c.WatchStateFormat = *g.WatchStateFormat
+	}
+	if g.ListenDetailsFormat != nil {
+		c.ListenDetailsFormat = *g.ListenDetailsFormat
+	}
+	if g.ListenStateFormat != nil {
+		c.ListenStateFormat = *g.ListenStateFormat
+	}
+	if g.ListenArt != nil {
+		c.ListenArt = *g.ListenArt
 	}
 }
 

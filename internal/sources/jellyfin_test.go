@@ -256,17 +256,17 @@ func TestStateLineEpisodeNumberFallbacks(t *testing.T) {
 		{
 			name: "both numbers present",
 			it:   item{Type: "Episode", Name: "System", IndexNumber: intPtr(2), EpisodeNumber: intPtr(5), SeasonNumber: intPtr(1)},
-			want: "S1E5 System",
+			want: "S1E5 | System",
 		},
 		{
 			name: "episode number null, season present",
 			it:   item{Type: "Episode", Name: "System", IndexNumber: intPtr(1), SeasonNumber: intPtr(3)},
-			want: "S3E1 System",
+			want: "S3E1 | System",
 		},
 		{
 			name: "only index number",
 			it:   item{Type: "Episode", Name: "System", IndexNumber: intPtr(7)},
-			want: "S7E7 System",
+			want: "S7E7 | System",
 		},
 		{
 			name: "no numbers, no name",

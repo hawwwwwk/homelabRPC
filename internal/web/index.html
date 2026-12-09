@@ -61,7 +61,9 @@
   .field label { display: block; margin-bottom: .25rem; text-align: left; }
   .save-row { text-align: center; margin-top: .5rem; }
   #art-msg { text-align: center; }
-  .art-preview { text-align: right; margin-top: .35rem; }
+  .art-preview { text-align: left; margin-top: .35rem; }
+  /* fields whose controls should hug the left edge instead of the default right */
+  .field-left { text-align: left; }
   .art-preview img {
     max-width: 160px;
     max-height: 160px;
@@ -94,9 +96,30 @@
   }
   .reset-btn::before, .reset-btn::after { display: none; } /* no 7.css overlay */
   .reset-btn:hover { color: #000; }
-  .hint { font-size: .85em; color: #555; }
+  .hint { font-size: .85em; color: #555; text-align: left; }
+  /* format fields: inputs on the left, placeholder legend on the right */
+  .fmt-cols { display: flex; gap: .8rem; align-items: flex-start; }
+  .fmt-main { flex: 1; min-width: 0; }
+  .fmt-legend { flex: 0 0 40%; font-size: .85em; color: #444; }
+  .fmt-legend .legend-title { font-weight: bold; margin-bottom: .2rem; }
+  .legend-row { display: flex; gap: .4rem; align-items: baseline; margin: .12rem 0; }
+  .legend-row code { flex: none; min-width: 7em; }
   #general-msg, #jf-conn-msg, #jf-presence-msg { text-align: center; margin-top: .5rem; }
-  .field label:has(input[type="checkbox"]) { display: flex; gap: .4rem; align-items: center; }
+  /* 7.css hides the real checkbox and paints the box on input+label; keep
+     that pairing but stop .field label from forcing it to a block */
+  .field input[type="checkbox"] + label { display: inline-flex; margin-bottom: 0; }
+  /* toggle rows: label text left, win7 checkbox box right. the box/checkmark
+     are painted by 7.css on the (empty) label, so the label must sit right
+     after the input and stay content-sized */
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+  }
+  .toggle-row .toggle-text { flex: 1; text-align: left; }
+  .toggle-row input[type="checkbox"] { position: absolute; width: 0; }
+  /* 7.css parks the checkmark at top:0 which sits ~1px low in the box */
+  .toggle-row input[type="checkbox"]:checked + label::after { top: -1px; }
   .save-hint { text-align: center; color: #c0392b; }
 </style>
 </head>
@@ -173,11 +196,19 @@
             <summary>presence</summary>
             <div class="has-space">
               <div class="field">
-                <label for="cfg-jf-show-progress"><input id="cfg-jf-show-progress" type="checkbox"> show playback progress</label>
+                <div class="toggle-row">
+                  <span class="toggle-text">show playback progress</span>
+                  <input id="cfg-jf-show-progress" type="checkbox" aria-label="show playback progress">
+                  <label for="cfg-jf-show-progress"></label>
+                </div>
                 <div class="hint">adds the elapsed time bar to the presence card</div>
               </div>
               <div class="field">
-                <label for="cfg-jf-show-paused"><input id="cfg-jf-show-paused" type="checkbox"> show paused activity</label>
+                <div class="toggle-row">
+                  <span class="toggle-text">show paused activity</span>
+                  <input id="cfg-jf-show-paused" type="checkbox" aria-label="show paused activity">
+                  <label for="cfg-jf-show-paused"></label>
+                </div>
                 <div class="hint">when off, pausing clears the presence instead of showing "(paused)"</div>
               </div>
               <div class="save-row">
@@ -196,7 +227,35 @@
                   <input id="cfg-jf-watch-name" type="text" autocomplete="off" spellcheck="false">
                 </div>
               </div>
-              <div class="field">
+              <div class="fmt-cols">
+                <div class="fmt-main">
+                  <div class="field">
+                    <label for="cfg-jf-watch-details">details line</label>
+                    <div class="field-row">
+                      <button type="button" class="reset-btn" data-reset="cfg-jf-watch-details" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                      <input id="cfg-jf-watch-details" type="text" autocomplete="off" spellcheck="false">
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="cfg-jf-watch-state">sub-line</label>
+                    <div class="field-row">
+                      <button type="button" class="reset-btn" data-reset="cfg-jf-watch-state" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                      <input id="cfg-jf-watch-state" type="text" autocomplete="off" spellcheck="false">
+                    </div>
+                  </div>
+                </div>
+                <div class="fmt-legend">
+                  <div class="legend-title">placeholders</div>
+                  <div class="legend-row"><code>{title}</code><span>show / movie / track name</span></div>
+                  <div class="legend-row"><code>{season}</code><span>season number</span></div>
+                  <div class="legend-row"><code>{episode}</code><span>episode number</span></div>
+                  <div class="legend-row"><code>{episode_name}</code><span>episode title</span></div>
+                  <div class="legend-row"><code>{artists}</code><span>artists (audio only)</span></div>
+                  <div class="legend-row"><code>{album}</code><span>album (audio only)</span></div>
+                  <div class="legend-row"><code>{year}</code><span>release year</span></div>
+                </div>
+              </div>
+              <div class="field field-left">
                 <label for="art-pref">episode artwork</label>
                 <select id="art-pref">
                   <option value="backdrop"{{if eq .ArtPreference "backdrop"}} selected{{end}}>backdrop</option>
@@ -224,6 +283,39 @@
                   <button type="button" class="reset-btn" data-reset="cfg-jf-listen-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
                   <input id="cfg-jf-listen-name" type="text" autocomplete="off" spellcheck="false">
                 </div>
+              </div>
+              <div class="fmt-cols">
+                <div class="fmt-main">
+                  <div class="field">
+                    <label for="cfg-jf-listen-details">details line</label>
+                    <div class="field-row">
+                      <button type="button" class="reset-btn" data-reset="cfg-jf-listen-details" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                      <input id="cfg-jf-listen-details" type="text" autocomplete="off" spellcheck="false">
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="cfg-jf-listen-state">sub-line</label>
+                    <div class="field-row">
+                      <button type="button" class="reset-btn" data-reset="cfg-jf-listen-state" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                      <input id="cfg-jf-listen-state" type="text" autocomplete="off" spellcheck="false">
+                    </div>
+                  </div>
+                </div>
+                <div class="fmt-legend">
+                  <div class="legend-title">placeholders</div>
+                  <div class="legend-row"><code>{title}</code><span>track name</span></div>
+                  <div class="legend-row"><code>{artists}</code><span>artist list</span></div>
+                  <div class="legend-row"><code>{album}</code><span>album name</span></div>
+                  <div class="legend-row"><code>{year}</code><span>release year</span></div>
+                </div>
+              </div>
+              <div class="field">
+                <label for="cfg-jf-listen-art">listening artwork</label>
+                <select id="cfg-jf-listen-art">
+                  <option value="album">album art</option>
+                  <option value="artist">artist photo</option>
+                </select>
+                <div class="hint">artist photo needs artist images in your jellyfin library</div>
               </div>
               <div class="save-row">
                 <button id="jf-listen-save" type="button" class="default">save</button>
@@ -416,6 +508,8 @@
         body: JSON.stringify({
           artPreference: $("art-pref").value,
           jellyfinWatchingName: $("cfg-jf-watch-name").value.trim(),
+          watchDetailsFormat: fmtVal("cfg-jf-watch-details", defaults.watchDetailsFormat),
+          watchStateFormat: fmtVal("cfg-jf-watch-state", defaults.watchStateFormat),
         }),
       });
       if (!r.ok) {
@@ -429,13 +523,15 @@
     }
   });
 
-  const bindNameSave = (btnId, msgId, fieldId, key) => {
+  // extra can be a function so its values are read at click time, not at
+  // bind time (defaults is still empty when this script first runs)
+  const bindNameSave = (btnId, msgId, fieldId, key, extra) => {
     $(btnId).addEventListener("click", async () => {
       try {
         const r = await fetch("/api/settings", {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({[key]: $(fieldId).value.trim()}),
+          body: JSON.stringify({[key]: $(fieldId).value.trim(), ...(typeof extra === "function" ? extra() : extra || {})}),
         });
         if (!r.ok) {
           showMsg($(msgId), await r.text(), false);
@@ -448,7 +544,17 @@
       }
     });
   };
-  bindNameSave("jf-listen-save", "jf-listen-msg", "cfg-jf-listen-name", "jellyfinListeningName");
+  // template inputs show the default text; saving it unchanged means "use
+  // the source default", so an empty template is stored instead
+  const fmtVal = (id, def) => {
+    const v = $(id).value.trim();
+    return v === (def || "") ? "" : v;
+  };
+  bindNameSave("jf-listen-save", "jf-listen-msg", "cfg-jf-listen-name", "jellyfinListeningName", () => ({
+    listenDetailsFormat: fmtVal("cfg-jf-listen-details", defaults.listenDetailsFormat),
+    listenStateFormat: fmtVal("cfg-jf-listen-state", defaults.listenStateFormat),
+    listenArt: $("cfg-jf-listen-art").value,
+  }));
   bindNameSave("plex-watch-save", "plex-watch-msg", "cfg-plex-watch-name", "plexWatchingName");
   bindNameSave("plex-listen-save", "plex-listen-msg", "cfg-plex-listen-name", "plexListeningName");
 
@@ -542,6 +648,13 @@
     $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
     $("cfg-jf-show-progress").checked = !!c.showProgress;
     $("cfg-jf-show-paused").checked = !!c.showPaused;
+    // empty means "default lines", so the inputs show the default template
+    // text instead of sitting blank
+    $("cfg-jf-watch-details").value = c.watchDetailsFormat || defaults.watchDetailsFormat || "";
+    $("cfg-jf-watch-state").value = c.watchStateFormat || defaults.watchStateFormat || "";
+    $("cfg-jf-listen-details").value = c.listenDetailsFormat || defaults.listenDetailsFormat || "";
+    $("cfg-jf-listen-state").value = c.listenStateFormat || defaults.listenStateFormat || "";
+    $("cfg-jf-listen-art").value = c.listenArt || "album";
     $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
   }
   loadConfig();
@@ -565,6 +678,10 @@
         case "cfg-poll-interval": input.value = defaults.pollIntervalSeconds || ""; break;
         case "cfg-redirect-uri": input.value = defaults.discordRedirectUri || ""; break;
         case "cfg-scopes": input.value = defaults.discordScopes || ""; break;
+        case "cfg-jf-watch-details": input.value = defaults.watchDetailsFormat || ""; break;
+        case "cfg-jf-watch-state": input.value = defaults.watchStateFormat || ""; break;
+        case "cfg-jf-listen-details": input.value = defaults.listenDetailsFormat || ""; break;
+        case "cfg-jf-listen-state": input.value = defaults.listenStateFormat || ""; break;
       }
       input.focus();
     });

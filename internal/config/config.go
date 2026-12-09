@@ -34,6 +34,14 @@ const (
 	DefaultPlexListeningName     = "Plexamp"
 	DefaultScopes                = "openid sdk.social_layer_presence"
 	DefaultPollIntervalSeconds   = 5
+	DefaultListenArt             = "album"
+	// the web ui shows these as the default template text; saving them
+	// unchanged maps back to an empty template so media without the
+	// placeholders (e.g. movies) keep their empty default lines
+	DefaultWatchDetailsFormat  = "{title}"
+	DefaultWatchStateFormat    = "S{season}E{episode} | {episode_name}"
+	DefaultListenDetailsFormat = "{title}"
+	DefaultListenStateFormat   = "{artists}: {album}"
 )
 
 type Config struct {
@@ -65,6 +73,25 @@ type Config struct {
 	toggleMu      sync.RWMutex
 	ShowProgress  bool // include playback timestamps in the presence
 	ShowPaused    bool // keep publishing presence while paused
+
+	// fmtMu guards the presence line templates and the listening artwork
+	// mode: the web ui rewrites them at runtime while the poll loop reads
+	// them, same deal as nameMu. Empty format strings mean "use the default
+	// lines the source builds".
+	fmtMu              sync.RWMutex
+	WatchDetailsFormat string
+	WatchStateFormat   string
+	ListenDetailsFormat string
+	ListenStateFormat  string
+	ListenArt          string // "album" or "artist"
+}
+
+// Formats holds the four presence line templates (empty = default behavior).
+type Formats struct {
+	WatchDetails  string
+	WatchState    string
+	ListenDetails string
+	ListenState   string
 }
 
 func Load() (*Config, error) {
@@ -90,6 +117,7 @@ func Load() (*Config, error) {
 		Debug:                 env("DISCORD_DEBUG", "0") == "1",
 		ShowProgress:          envBool("SHOW_PROGRESS", true),
 		ShowPaused:            envBool("SHOW_PAUSED", true),
+		ListenArt:             env("LISTEN_ART", DefaultListenArt),
 	}
 	return c, nil
 }
@@ -129,6 +157,42 @@ func (c *Config) SetPresence(showProgress, showPaused bool) {
 	defer c.toggleMu.Unlock()
 	c.ShowProgress = showProgress
 	c.ShowPaused = showPaused
+}
+
+// Formats returns the four presence line templates under the config lock.
+func (c *Config) Formats() Formats {
+	c.fmtMu.RLock()
+	defer c.fmtMu.RUnlock()
+	return Formats{
+		WatchDetails:  c.WatchDetailsFormat,
+		WatchState:    c.WatchStateFormat,
+		ListenDetails: c.ListenDetailsFormat,
+		ListenState:   c.ListenStateFormat,
+	}
+}
+
+// SetFormats replaces the presence line templates under the config lock.
+func (c *Config) SetFormats(f Formats) {
+	c.fmtMu.Lock()
+	defer c.fmtMu.Unlock()
+	c.WatchDetailsFormat = f.WatchDetails
+	c.WatchStateFormat = f.WatchState
+	c.ListenDetailsFormat = f.ListenDetails
+	c.ListenStateFormat = f.ListenState
+}
+
+// ListenArtMode returns the listening artwork preference ("album"/"artist").
+func (c *Config) ListenArtMode() string {
+	c.fmtMu.RLock()
+	defer c.fmtMu.RUnlock()
+	return c.ListenArt
+}
+
+// SetListenArtMode replaces the listening artwork preference under the lock.
+func (c *Config) SetListenArtMode(mode string) {
+	c.fmtMu.Lock()
+	defer c.fmtMu.Unlock()
+	c.ListenArt = mode
 }
 
 // DefaultRedirectURI builds the oauth callback url from the listen port, so

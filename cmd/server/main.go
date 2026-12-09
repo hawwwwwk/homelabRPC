@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -115,6 +117,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				continue
 			}
 			showProgress, showPaused := cfg.Presence()
+			formats := cfg.Formats()
 			if np.ImageURL != imageURL {
 				imageURL, imageAsset = np.ImageURL, ""
 				retryImageAt = time.Time{}
@@ -141,7 +144,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				}
 				pauseIcon = path
 			}
-			gw.SetActivity(buildActivity(activityName(cfg, np), np, imageAsset, pauseIcon, showProgress, showPaused))
+			gw.SetActivity(buildActivity(activityName(cfg, np), np, imageAsset, pauseIcon, showProgress, showPaused, formats))
 		}
 	}
 }
@@ -159,20 +162,39 @@ func activityName(cfg *config.Config, np *sources.NowPlaying) string {
 	return jellyfinWatching
 }
 
-func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon string, showProgress, showPaused bool) *discord.Activity {
+func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon string, showProgress, showPaused bool, formats config.Formats) *discord.Activity {
 	// paused with the paused indicator turned off: clear the presence instead
 	// of publishing a stale one (SetActivity(nil) does that)
 	if np.Paused && !showPaused {
 		return nil
 	}
+	// the templates are optional: an empty one keeps the lines the source
+	// built, a filled one replaces details and/or state
+	listening := np.MediaType == "Audio" || np.MediaType == "Music"
+	details, state := np.Title, np.State
+	if listening {
+		if formats.ListenDetails != "" {
+			details = applyFormat(formats.ListenDetails, np)
+		}
+		if formats.ListenState != "" {
+			state = applyFormat(formats.ListenState, np)
+		}
+	} else {
+		if formats.WatchDetails != "" {
+			details = applyFormat(formats.WatchDetails, np)
+		}
+		if formats.WatchState != "" {
+			state = applyFormat(formats.WatchState, np)
+		}
+	}
 	a := &discord.Activity{
 		Name:         name,
 		ActivityType: discord.ActivityTypeWatching,
-		Details:      np.Title,
-		State:        np.State,
+		Details:      details,
+		State:        state,
 		ImageURL:     np.ImageURL,
 	}
-	if np.MediaType == "Audio" || np.MediaType == "Music" {
+	if listening {
 		a.ActivityType = discord.ActivityTypeListening
 	}
 	if np.Paused {
@@ -208,4 +230,25 @@ func buildActivity(name string, np *sources.NowPlaying, imageAsset, pauseIcon st
 		a.Assets = &assets
 	}
 	return a
+}
+
+// applyFormat substitutes the {placeholder} tags in a presence line template.
+// Values the source didn't report render as empty strings.
+func applyFormat(tpl string, np *sources.NowPlaying) string {
+	return strings.NewReplacer(
+		"{title}", np.Title,
+		"{episode_name}", np.EpisodeName,
+		"{artists}", np.Artists,
+		"{album}", np.Album,
+		"{season}", intOrEmpty(np.Season),
+		"{episode}", intOrEmpty(np.EpisodeNum),
+		"{year}", intOrEmpty(np.Year),
+	).Replace(tpl)
+}
+
+func intOrEmpty(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
 }

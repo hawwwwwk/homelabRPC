@@ -171,6 +171,11 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		PlexListeningName     *string `json:"plexListeningName"`
 		ShowProgress          *bool   `json:"showProgress"`
 		ShowPaused            *bool   `json:"showPaused"`
+		WatchDetailsFormat    *string `json:"watchDetailsFormat"`
+		WatchStateFormat      *string `json:"watchStateFormat"`
+		ListenDetailsFormat   *string `json:"listenDetailsFormat"`
+		ListenStateFormat     *string `json:"listenStateFormat"`
+		ListenArt             *string `json:"listenArt"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -211,6 +216,27 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if req.ShowPaused != nil {
 		merged.General.ShowPaused = req.ShowPaused
 	}
+	// formats use the same pointer semantics: present means set as-is, so an
+	// empty string is a valid value that restores the default lines
+	if req.WatchDetailsFormat != nil {
+		merged.General.WatchDetailsFormat = req.WatchDetailsFormat
+	}
+	if req.WatchStateFormat != nil {
+		merged.General.WatchStateFormat = req.WatchStateFormat
+	}
+	if req.ListenDetailsFormat != nil {
+		merged.General.ListenDetailsFormat = req.ListenDetailsFormat
+	}
+	if req.ListenStateFormat != nil {
+		merged.General.ListenStateFormat = req.ListenStateFormat
+	}
+	if req.ListenArt != nil {
+		if !sources.ValidListenArt(*req.ListenArt) {
+			http.Error(w, fmt.Sprintf("unknown listening artwork mode %q", *req.ListenArt), http.StatusBadRequest)
+			return
+		}
+		merged.General.ListenArt = req.ListenArt
+	}
 	if err := s.settings.Set(merged); err != nil {
 		s.log.Error("save settings", "error", err)
 		http.Error(w, "could not save settings", http.StatusInternalServerError)
@@ -240,6 +266,23 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		showPaused = *req.ShowPaused
 	}
 	s.cfg.SetPresence(showProgress, showPaused)
+	formats := s.cfg.Formats()
+	if req.WatchDetailsFormat != nil {
+		formats.WatchDetails = *req.WatchDetailsFormat
+	}
+	if req.WatchStateFormat != nil {
+		formats.WatchState = *req.WatchStateFormat
+	}
+	if req.ListenDetailsFormat != nil {
+		formats.ListenDetails = *req.ListenDetailsFormat
+	}
+	if req.ListenStateFormat != nil {
+		formats.ListenState = *req.ListenStateFormat
+	}
+	s.cfg.SetFormats(formats)
+	if req.ListenArt != nil {
+		s.cfg.SetListenArtMode(*req.ListenArt)
+	}
 	if req.ArtPreference != "" {
 		// validated above so this cannot fail; applied only after the write
 		// succeeded to keep settings.json and the runtime in sync
@@ -269,6 +312,11 @@ type configView struct {
 	JellyfinAPIKey        bool         `json:"jellyfinApiKeySet"`
 	ShowProgress          bool         `json:"showProgress"`
 	ShowPaused            bool         `json:"showPaused"`
+	WatchDetailsFormat    string       `json:"watchDetailsFormat"`
+	WatchStateFormat      string       `json:"watchStateFormat"`
+	ListenDetailsFormat   string       `json:"listenDetailsFormat"`
+	ListenStateFormat     string       `json:"listenStateFormat"`
+	ListenArt             string       `json:"listenArt"`
 	Defaults              defaultsview `json:"defaults"`
 }
 
@@ -281,11 +329,16 @@ type defaultsview struct {
 	PlexWatchingName      string `json:"plexWatchingName"`
 	PlexListeningName     string `json:"plexListeningName"`
 	PollIntervalSeconds   int    `json:"pollIntervalSeconds"`
+	WatchDetailsFormat    string `json:"watchDetailsFormat"`
+	WatchStateFormat      string `json:"watchStateFormat"`
+	ListenDetailsFormat   string `json:"listenDetailsFormat"`
+	ListenStateFormat     string `json:"listenStateFormat"`
 }
 
 func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 	jellyfinWatching, jellyfinListening, plexWatching, plexListening := s.cfg.ActivityNames()
 	showProgress, showPaused := s.cfg.Presence()
+	formats := s.cfg.Formats()
 	v := configView{
 		DiscordRedirectURI:    s.cfg.DiscordRedirectURI,
 		DiscordScopes:         s.cfg.DiscordScopes,
@@ -300,6 +353,11 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		JellyfinAPIKey:        s.cfg.JellyfinAPIKey != "",
 		ShowProgress:          showProgress,
 		ShowPaused:            showPaused,
+		WatchDetailsFormat:    formats.WatchDetails,
+		WatchStateFormat:      formats.WatchState,
+		ListenDetailsFormat:   formats.ListenDetails,
+		ListenStateFormat:     formats.ListenState,
+		ListenArt:             s.cfg.ListenArtMode(),
 		Defaults: defaultsview{
 			DiscordRedirectURI:    config.DefaultRedirectURI(s.cfg.ListenAddr),
 			DiscordScopes:         config.DefaultScopes,
@@ -309,6 +367,10 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 			PlexWatchingName:      config.DefaultPlexWatchingName,
 			PlexListeningName:     config.DefaultPlexListeningName,
 			PollIntervalSeconds:   config.DefaultPollIntervalSeconds,
+			WatchDetailsFormat:    config.DefaultWatchDetailsFormat,
+			WatchStateFormat:      config.DefaultWatchStateFormat,
+			ListenDetailsFormat:   config.DefaultListenDetailsFormat,
+			ListenStateFormat:     config.DefaultListenStateFormat,
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")
