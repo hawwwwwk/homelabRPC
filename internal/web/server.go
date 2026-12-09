@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/hex"
+	"encoding/json"
 	"html/template"
 	"log/slog"
 	"net/http"
@@ -43,28 +45,29 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/discord", s.handleLogin)
 	mux.HandleFunc("GET /auth/discord/callback", s.handleCallback)
 	mux.HandleFunc("POST /auth/logout", s.handleLogout)
+	mux.HandleFunc("GET /api/status", s.handleStatus)
 	return mux
 }
 
 type viewData struct {
-	Linked        bool
-	UserName      string
-	GatewayUp     bool
-	LastError     string
-	JellyfinOK    bool
-	JellyfinURL   string
-	ActivityName  string
-	ActivityLine  string
-	ActivityImage string
+	Linked        bool   `json:"linked"`
+	UserName      string `json:"userName"`
+	GatewayUp     bool   `json:"gatewayUp"`
+	LastError     string `json:"lastError"`
+	JellyfinOK    bool   `json:"jellyfinOK"`
+	JellyfinURL   string `json:"jellyfinURL"`
+	ActivityName  string `json:"activityName"`
+	ActivityLine  string `json:"activityLine"`
+	ActivityImage string `json:"activityImage"`
 }
 
-func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+func (s *Server) statusData(ctx context.Context) viewData {
 	d := viewData{
 		JellyfinOK:   s.jelly.Healthy(),
 		JellyfinURL:  s.cfg.JellyfinURL,
 		ActivityName: s.cfg.ActivityName,
 	}
-	if t, err := s.oauth.Token(r.Context()); err == nil && t != nil {
+	if t, err := s.oauth.Token(ctx); err == nil && t != nil {
 		d.Linked = true
 		d.UserName = t.User.GlobalName
 		if d.UserName == "" {
@@ -84,10 +87,20 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		}
 		d.ActivityImage = a.ImageURL
 	}
+	return d
+}
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.Execute(w, d); err != nil {
+	if err := s.tmpl.Execute(w, s.statusData(r.Context())); err != nil {
 		s.log.Error("template render", "error", err)
 	}
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(s.statusData(r.Context()))
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +148,8 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "discord login failed: "+err.Error(), http.StatusBadGateway)
 		return
 	}
+	// token is on disk now, tell the gateway loop to stop idling
+	s.gw.Wake()
 	http.SetCookie(w, &http.Cookie{Name: "oauth_state", Value: "", Path: "/", MaxAge: -1})
 	http.Redirect(w, r, "/", http.StatusFound)
 }

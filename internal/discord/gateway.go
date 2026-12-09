@@ -62,13 +62,24 @@ type Gateway struct {
 	current *Activity
 	conn    *websocket.Conn
 
+	wake chan struct{} // signals the Run loop to retry now
+
 	connected atomic.Bool
 	lastErr   atomic.Value // string
 	userName  atomic.Value // string
 }
 
 func NewGateway(oauth *OAuth, clientID string, debug bool, log *slog.Logger) *Gateway {
-	return &Gateway{oauth: oauth, clientID: clientID, log: log, debug: debug}
+	return &Gateway{oauth: oauth, clientID: clientID, log: log, debug: debug, wake: make(chan struct{}, 1)}
+}
+
+// Wake nudges the reconnect loop to retry immediately, e.g. right after a
+// successful oauth link, instead of waiting for the poll interval.
+func (g *Gateway) Wake() {
+	select {
+	case g.wake <- struct{}{}:
+	default:
+	}
 }
 
 // SetActivity updates the presence. nil clears it. Duplicate updates are skipped.
@@ -120,6 +131,7 @@ func (g *Gateway) Run(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
+			case <-g.wake:
 			case <-time.After(5 * time.Second):
 			}
 			continue

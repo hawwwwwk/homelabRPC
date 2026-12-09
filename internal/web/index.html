@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="refresh" content="5">
 <title>homelab rpc</title>
 <link rel="stylesheet" href="/assets/7.css">
 <style>
@@ -52,7 +51,7 @@
     <fieldset>
       <legend>Discord</legend>
       <div class="row">
-        <span>{{if .Linked}}linked as {{.UserName}}{{else}}not linked{{end}}</span>
+        <span id="link-status">{{if .Linked}}linked as {{.UserName}}{{else}}not linked{{end}}</span>
         {{if .Linked}}
         <form method="post" action="/auth/logout">
           <button type="submit">unlink</button>
@@ -64,17 +63,17 @@
         {{end}}
       </div>
       <div>
-        <span class="dot {{if .GatewayUp}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
-        {{if .GatewayUp}}gateway connected{{else}}gateway offline{{end}}
+        <span id="gw-dot" class="dot {{if .GatewayUp}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
+        <span id="gw-text">{{if .GatewayUp}}gateway connected{{else}}gateway offline{{end}}</span>
       </div>
-      {{if .LastError}}<div class="error-message">{{.LastError}}</div>{{end}}
+      <div id="last-error" class="error-message"{{if not .LastError}} style="display:none"{{end}}>{{.LastError}}</div>
     </fieldset>
 
     <fieldset>
       <legend>Currently playing</legend>
       <div class="row">
-        <span>{{if .ActivityLine}}{{.ActivityLine}}{{else}}nothing{{end}}</span>
-        {{if .ActivityImage}}<img class="cover" src="{{.ActivityImage}}" alt="">{{end}}
+        <span id="activity-line">{{if .ActivityLine}}{{.ActivityLine}}{{else}}nothing{{end}}</span>
+        <img id="activity-img" class="cover" src="{{.ActivityImage}}" alt=""{{if not .ActivityImage}} style="display:none"{{end}}>
       </div>
     </fieldset>
 
@@ -82,15 +81,56 @@
       <legend>Jellyfin</legend>
       <div>{{.JellyfinURL}}</div>
       <div>
-        <span class="dot {{if .JellyfinOK}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
-        {{if .JellyfinOK}}reachable{{else}}unreachable{{end}}
+        <span id="jf-dot" class="dot {{if .JellyfinOK}}ok{{else}}bad{{end}}" aria-hidden="true"></span>
+        <span id="jf-text">{{if .JellyfinOK}}reachable{{else}}unreachable{{end}}</span>
       </div>
     </fieldset>
   </div>
   <div class="status-bar">
-    <p class="status-bar-field">auto-refreshes every 5s</p>
+    <p class="status-bar-field">live updates every 3s</p>
     <p class="status-bar-field">activity name: {{.ActivityName}}</p>
   </div>
 </main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let lastLinked = {{if .Linked}}true{{else}}false{{end}};
+
+  const setText = (el, txt) => { if (el.textContent !== txt) el.textContent = txt; };
+  const setDot = (el, ok) => {
+    el.classList.toggle("ok", ok);
+    el.classList.toggle("bad", !ok);
+  };
+
+  async function poll() {
+    let d;
+    try {
+      const r = await fetch("/api/status", {cache: "no-store"});
+      d = await r.json();
+    } catch (e) {
+      return; // server hiccup, try again next tick
+    }
+    if (d.linked !== lastLinked) {
+      // link state changed, the auth buttons need a real reload
+      location.reload();
+      return;
+    }
+    setDot($("gw-dot"), d.gatewayUp);
+    setText($("gw-text"), d.gatewayUp ? "gateway connected" : "gateway offline");
+    setText($("last-error"), d.lastError);
+    $("last-error").style.display = d.lastError ? "" : "none";
+    setText($("activity-line"), d.activityLine || "nothing");
+    const img = $("activity-img");
+    if (d.activityImage) {
+      if (img.getAttribute("src") !== d.activityImage) img.setAttribute("src", d.activityImage);
+      img.style.display = "";
+    } else {
+      img.style.display = "none";
+    }
+    setDot($("jf-dot"), d.jellyfinOK);
+    setText($("jf-text"), d.jellyfinOK ? "reachable" : "unreachable");
+  }
+
+  setInterval(poll, 3000);
+</script>
 </body>
 </html>
