@@ -31,6 +31,9 @@ type GeneralSettings struct {
 	JellyfinURL           string `json:"jellyfin_url,omitempty"`
 	JellyfinAPIKey        string `json:"jellyfin_api_key,omitempty"`
 	JellyfinUsername      string `json:"jellyfin_username,omitempty"`
+	PlexURL               string `json:"plex_url,omitempty"`
+	PlexToken             string `json:"plex_token,omitempty"`
+	PlexUsername          string `json:"plex_username,omitempty"`
 	PollIntervalSeconds   int    `json:"poll_interval_seconds,omitempty"`
 	// pointers so an explicit false survives the json round-trip; nil means
 	// "not set", which keeps the shipped default (on)
@@ -79,6 +82,15 @@ func (g GeneralSettings) Apply(c *config.Config) {
 	}
 	if g.JellyfinUsername != "" {
 		c.JellyfinUsername = g.JellyfinUsername
+	}
+	if g.PlexURL != "" {
+		c.PlexURL = strings.TrimRight(g.PlexURL, "/")
+	}
+	if g.PlexToken != "" {
+		c.PlexToken = g.PlexToken
+	}
+	if g.PlexUsername != "" {
+		c.PlexUsername = g.PlexUsername
 	}
 	if g.PollIntervalSeconds > 0 {
 		c.PollInterval = time.Duration(g.PollIntervalSeconds) * time.Second

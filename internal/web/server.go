@@ -32,6 +32,7 @@ type Server struct {
 	oauth    *discord.OAuth
 	gw       *discord.Gateway
 	jelly    *sources.Source
+	plex     *sources.PlexSource
 	settings *settings.Store
 	log      *slog.Logger
 	tmpl     *template.Template
@@ -48,12 +49,12 @@ type Server struct {
 // OnRestart registers a callback fired after general config is saved.
 func (s *Server) OnRestart(fn func()) { s.restart = fn }
 
-func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, st *settings.Store, log *slog.Logger) *Server {
+func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, plex *sources.PlexSource, st *settings.Store, log *slog.Logger) *Server {
 	tmpl, err := template.ParseFS(pages, "index.html")
 	if err != nil {
 		panic(err)
 	}
-	return &Server{cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, settings: st, log: log, tmpl: tmpl, startedAt: time.Now()}
+	return &Server{cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl, startedAt: time.Now()}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -71,25 +72,31 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/config", s.handleConfigPost)
 	mux.HandleFunc("GET /api/art-preview/{pref}", s.handleArtPreview)
 	mux.HandleFunc("GET /art/{id}", s.handleArt)
+	mux.HandleFunc("GET /art/plex/{ratingKey}", s.handlePlexArt)
 	return mux
 }
 
 type viewData struct {
-	Linked        bool             `json:"linked"`
-	UserName      string           `json:"userName"`
-	UserAvatar    string           `json:"userAvatar"`
-	GatewayUp     bool             `json:"gatewayUp"`
-	LastError     string           `json:"lastError"`
-	JellyfinOK    bool             `json:"jellyfinOK"`
-	JellyfinURL   string           `json:"jellyfinURL"`
-	ArtPreference string           `json:"artPreference"`
-	ActivityName  string           `json:"activityName"`
-	ActivityLine  string           `json:"activityLine"`
-	ActivityImage string           `json:"activityImage"`
-	Activity      *activityPreview `json:"activity"`
-	Version       string           `json:"version"`
-	GwState       string           `json:"gwState"`
-	JfState       string           `json:"jfState"`
+	Linked          bool   `json:"linked"`
+	UserName        string `json:"userName"`
+	UserAvatar      string `json:"userAvatar"`
+	GatewayUp       bool   `json:"gatewayUp"`
+	LastError       string `json:"lastError"`
+	JellyfinOK      bool   `json:"jellyfinOK"`
+	JellyfinURL     string `json:"jellyfinURL"`
+	JellyfinConfig  bool   `json:"jellyfinConfigured"`
+	PlexOK          bool   `json:"plexOK"`
+	PlexURL         string `json:"plexURL"`
+	PlexConfigured  bool   `json:"plexConfigured"`
+	ArtPreference   string `json:"artPreference"`
+	ActivityName    string `json:"activityName"`
+	ActivityLine    string `json:"activityLine"`
+	ActivityImage   string `json:"activityImage"`
+	Activity        *activityPreview `json:"activity"`
+	Version         string           `json:"version"`
+	GwState         string           `json:"gwState"`
+	JfState         string           `json:"jfState"`
+	PlexState       string           `json:"plexState"`
 }
 
 type activityPreview struct {
@@ -125,18 +132,26 @@ func dotState(connected bool, uptime time.Duration) string {
 
 func (s *Server) statusData(ctx context.Context) viewData {
 	// the status bar shows the name actually in use: the global override when
-	// set, otherwise the jellyfin watching name that videos fall back to
+	// set, otherwise the watching name of whichever source is configured
 	name := s.cfg.ActivityName
 	if name == "" {
-		jellyfinWatching, _, _, _ := s.cfg.ActivityNames()
-		name = jellyfinWatching
+		jellyfinWatching, _, plexWatching, _ := s.cfg.ActivityNames()
+		if s.cfg.JellyfinURL != "" {
+			name = jellyfinWatching
+		} else {
+			name = plexWatching
+		}
 	}
 	d := viewData{
-		JellyfinOK:    s.jelly.Healthy(),
-		JellyfinURL:   s.cfg.JellyfinURL,
-		ArtPreference: s.jelly.ArtPreference(),
-		ActivityName:  name,
-		Version:       config.Version,
+		JellyfinOK:      s.jelly.Healthy(),
+		JellyfinURL:     s.cfg.JellyfinURL,
+		JellyfinConfig:  s.cfg.JellyfinURL != "" && s.cfg.JellyfinAPIKey != "",
+		PlexOK:          s.plex.Healthy(),
+		PlexURL:         s.cfg.PlexURL,
+		PlexConfigured:  s.cfg.PlexURL != "" && s.cfg.PlexToken != "",
+		ArtPreference:   s.jelly.ArtPreference(),
+		ActivityName:    name,
+		Version:         config.Version,
 	}
 	if user, ok := s.oauth.User(); ok {
 		d.Linked = true
@@ -161,15 +176,19 @@ func (s *Server) statusData(ctx context.Context) viewData {
 	uptime := time.Since(s.startedAt)
 	d.GwState = dotState(d.GatewayUp, uptime)
 	d.JfState = dotState(d.JellyfinOK, uptime)
-	np := s.jelly.CurrentPlayback(ctx)
+	d.PlexState = dotState(d.PlexOK, uptime)
+	// the preview shows whichever source has playback, same merge rule as the
+	// poll loop: the actively playing one wins
+	np := sources.PreferPlayback(s.jelly.CurrentPlayback(ctx), s.plex.CurrentPlayback())
 	if np == nil {
 		return d
 	}
 	// the preview shows the badges as direct urls, no media proxy needed
 	icons := presence.BadgeIcons{
-		Pause: s.cfg.PauseIconURL,
-		Play:  s.cfg.PlayIconURL,
-		Logo:  s.cfg.JellyfinIconURL,
+		Pause:    s.cfg.PauseIconURL,
+		Play:     s.cfg.PlayIconURL,
+		Logo:     s.cfg.JellyfinIconURL,
+		PlexLogo: s.cfg.PlexIconURL,
 	}
 	if a := presence.ForPlayback(s.cfg, np, np.ImageURL, icons); a != nil {
 		kind := "Watching"
@@ -392,8 +411,11 @@ type configView struct {
 	PlexListeningName     string       `json:"plexListeningName"`
 	JellyfinURL           string       `json:"jellyfinUrl"`
 	JellyfinUsername      string       `json:"jellyfinUsername"`
+	PlexURL               string       `json:"plexUrl"`
+	PlexUsername          string       `json:"plexUsername"`
 	PollIntervalSeconds   int          `json:"pollIntervalSeconds"`
 	JellyfinAPIKey        bool         `json:"jellyfinApiKeySet"`
+	PlexToken             bool         `json:"plexTokenSet"`
 	ShowProgress          bool         `json:"showProgress"`
 	ShowPaused            bool         `json:"showPaused"`
 	WatchDetailsFormat    string       `json:"watchDetailsFormat"`
@@ -435,8 +457,11 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		PlexListeningName:     plexListening,
 		JellyfinURL:           s.cfg.JellyfinURL,
 		JellyfinUsername:      s.cfg.JellyfinUsername,
+		PlexURL:               s.cfg.PlexURL,
+		PlexUsername:          s.cfg.PlexUsername,
 		PollIntervalSeconds:   int(s.cfg.PollInterval.Seconds()),
 		JellyfinAPIKey:        s.cfg.JellyfinAPIKey != "",
+		PlexToken:             s.cfg.PlexToken != "",
 		ShowProgress:          showProgress,
 		ShowPaused:            showPaused,
 		WatchDetailsFormat:    formats.WatchDetails,
@@ -478,6 +503,9 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		JellyfinURL         *string `json:"jellyfinUrl"`
 		JellyfinAPIKey      *string `json:"jellyfinApiKey"`
 		JellyfinUsername    *string `json:"jellyfinUsername"`
+		PlexURL             *string `json:"plexUrl"`
+		PlexToken           *string `json:"plexToken"`
+		PlexUsername        *string `json:"plexUsername"`
 		PollIntervalSeconds *int    `json:"pollIntervalSeconds"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
@@ -500,7 +528,9 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	assign(&merged.General.DiscordScopes, req.DiscordScopes)
 	assign(&merged.General.JellyfinURL, req.JellyfinURL)
 	assign(&merged.General.JellyfinAPIKey, req.JellyfinAPIKey)
-	// the global activity name and jellyfin username are fields where blank
+	assign(&merged.General.PlexURL, req.PlexURL)
+	assign(&merged.General.PlexToken, req.PlexToken)
+	// the global activity name and the username filters are fields where blank
 	// is a valid value (no override / no user filter), so an included field
 	// sets them as-is instead of treating blank as "keep"
 	if req.ActivityName != nil {
@@ -508,6 +538,9 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.JellyfinUsername != nil {
 		merged.General.JellyfinUsername = *req.JellyfinUsername
+	}
+	if req.PlexUsername != nil {
+		merged.General.PlexUsername = *req.PlexUsername
 	}
 	if req.PollIntervalSeconds != nil && *req.PollIntervalSeconds > 0 {
 		merged.General.PollIntervalSeconds = *req.PollIntervalSeconds
@@ -602,11 +635,31 @@ func (s *Server) handleArt(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// handlePlexArt serves plex artwork padded onto a square transparent canvas.
+// The image is fetched from the plex server with the auth token, so this
+// endpoint is what keeps the token away from discord; public by design, same
+// as handleArt.
+func (s *Server) handlePlexArt(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("ratingKey")
+	if !isSafeID(id) {
+		http.NotFound(w, r)
+		return
+	}
+	data, ctype, err := s.plex.SeriesArtworkPNG(r.Context(), id)
+	if err != nil {
+		s.log.Warn("plex art endpoint", "item", id, "error", err)
+		http.Error(w, "artwork unavailable", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "public, max-age=604800")
+	_, _ = w.Write(data)
+}
+
 // handleArtPreview serves a small sample image (pulled from the fixed sample
 // series) showing what the given artwork preference looks like, so the
 // settings UI can preview each option before saving.
-func (s *Server) handleArtPreview(w http.ResponseWriter, r *http.Request) {
-	pref := r.PathValue("pref")
+func (s *Server) handleArtPreview(w http.ResponseWriter, r *http.Request) {	pref := r.PathValue("pref")
 	if !sources.ValidArtPreference(pref) {
 		http.NotFound(w, r)
 		return

@@ -55,7 +55,7 @@ func TestHandleArtPadsToSquare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	req := httptest.NewRequest("GET", "/art/deadbeef?tag=poster-tag", nil)
 	rec := httptest.NewRecorder()
@@ -89,7 +89,7 @@ func TestHandleArtRejectsBadIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	for _, id := range []string{"abc!", "%2e%2e", "not-an-uuid", "abcdef00-1234567890abcdef00000000000000000000000000000000000000000000000000"} {
 		req := httptest.NewRequest("GET", "/art/"+id, nil)
@@ -128,7 +128,7 @@ func TestHandleArtPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/art-preview/poster", nil))
@@ -153,7 +153,7 @@ func TestHandleArtPreviewRejectsUnknownPreference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/art-preview/nope", nil))
@@ -185,7 +185,7 @@ func TestHandleConfigGetNeverSendsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
@@ -213,7 +213,7 @@ func TestHandleConfigGetServesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
@@ -253,7 +253,7 @@ func TestHandleConfigPostMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := make(chan struct{}, 1)
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 	srv.OnRestart(func() { restarted <- struct{}{} })
 
 	body := `{"activityName":"Anime","jellyfinUrl":"http://new.example","jellyfinApiKey":""}`
@@ -296,7 +296,7 @@ func TestHandleConfigPostBlankClears(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := make(chan struct{}, 1)
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 	srv.OnRestart(func() { restarted <- struct{}{} })
 
 	body := `{"activityName":"","jellyfinUsername":""}`
@@ -339,7 +339,7 @@ func TestHandleSettingsSavesNamesLive(t *testing.T) {
 	}
 	oauth := discord.NewOAuth(cfg, store, slog.Default())
 	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
-	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	body := `{"artPreference":"banner","jellyfinWatchingName":"Anime"}`
 	rec := httptest.NewRecorder()
@@ -394,7 +394,7 @@ func TestHandleSettingsPresenceTogglesLive(t *testing.T) {
 	}
 	oauth := discord.NewOAuth(cfg, store, slog.Default())
 	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
-	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	// turn both off
 	body := `{"showProgress":false,"showPaused":false}`
@@ -447,7 +447,7 @@ func TestHandleSettingsListenHoverLive(t *testing.T) {
 	}
 	oauth := discord.NewOAuth(cfg, store, slog.Default())
 	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
-	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	body := `{"listenHover":"album"}`
 	rec := httptest.NewRecorder()
@@ -525,7 +525,7 @@ func TestSaveSettingsUpdatesPlaybackPreviewBeforeNextPoll(t *testing.T) {
 	if _, err := jelly.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	handler := New(cfg, oauth, gw, jelly, prefs, log).Handler()
+	handler := New(cfg, oauth, gw, jelly, sources.NewPlex(cfg, log), prefs, log).Handler()
 	save := func(body string) *activityPreview {
 		t.Helper()
 		rec := httptest.NewRecorder()

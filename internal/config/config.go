@@ -19,13 +19,14 @@ const defaultDiscordClientID = "1579962581974646997"
 // override with PAUSE_ICON_URL.
 const defaultPauseIconURL = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/pause.png"
 
-// defaultPlayIconURL and defaultJellyfinIconURL ship with the container too:
-// the play badge shown while playing in play/pause mode and the jellyfin logo
-// badge, also served from the repo's main branch. Override with PLAY_ICON_URL
-// and JELLYFIN_ICON_URL.
+// defaultPlayIconURL, defaultJellyfinIconURL and defaultPlexIconURL ship with
+// the container too: the play badge shown while playing in play/pause mode and
+// the jellyfin / plex logo badges, also served from the repo's main branch.
+// Override with PLAY_ICON_URL, JELLYFIN_ICON_URL and PLEX_ICON_URL.
 const (
 	defaultPlayIconURL     = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/play.png"
 	defaultJellyfinIconURL = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/jellyfin.png"
+	defaultPlexIconURL     = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/plex.png"
 )
 
 // Version is the shipped client version, shown in the web ui. Bumped only
@@ -66,6 +67,7 @@ type Config struct {
 	PauseIconURL        string // public image shown as the small image while paused
 	PlayIconURL         string // public play badge shown while playing in play/pause mode
 	JellyfinIconURL     string // public jellyfin logo badge
+	PlexIconURL         string // public plex logo badge
 	ActivityName        string
 	// nameMu guards the four per-source activity-name overrides below: the web
 	// ui rewrites them at runtime while the poll loop and status handlers read
@@ -78,6 +80,9 @@ type Config struct {
 	JellyfinURL           string
 	JellyfinAPIKey        string
 	JellyfinUsername      string
+	PlexURL               string // optional second source, same schema as jellyfin
+	PlexToken             string // plex auth token, sent as the X-Plex-Token header
+	PlexUsername          string
 	PublicArtURL          string // public base url of this server, for padded artwork
 	PollInterval          time.Duration
 	Debug                 bool
@@ -123,6 +128,7 @@ func Load() (*Config, error) {
 		PauseIconURL:          env("PAUSE_ICON_URL", defaultPauseIconURL),
 		PlayIconURL:           env("PLAY_ICON_URL", defaultPlayIconURL),
 		JellyfinIconURL:       env("JELLYFIN_ICON_URL", defaultJellyfinIconURL),
+		PlexIconURL:           env("PLEX_ICON_URL", defaultPlexIconURL),
 		Badge:                 env("BADGE_MODE", DefaultBadgeMode),
 		ActivityName:          os.Getenv("ACTIVITY_NAME"),
 		JellyfinWatchingName:  env("JELLYFIN_WATCHING_NAME", DefaultJellyfinWatchingName),
@@ -132,6 +138,9 @@ func Load() (*Config, error) {
 		JellyfinURL:           strings.TrimRight(os.Getenv("JELLYFIN_URL"), "/"),
 		JellyfinAPIKey:        os.Getenv("JELLYFIN_API_KEY"),
 		JellyfinUsername:      os.Getenv("JELLYFIN_USERNAME"),
+		PlexURL:               strings.TrimRight(os.Getenv("PLEX_URL"), "/"),
+		PlexToken:             os.Getenv("PLEX_TOKEN"),
+		PlexUsername:          os.Getenv("PLEX_USERNAME"),
 		PublicArtURL:          strings.TrimRight(os.Getenv("PUBLIC_ART_URL"), "/"),
 		PollInterval:          time.Duration(envInt("POLL_INTERVAL_SECONDS", DefaultPollIntervalSeconds)) * time.Second,
 		Debug:                 env("DISCORD_DEBUG", "0") == "1",
@@ -267,17 +276,18 @@ func DefaultRedirectURI(listenAddr string) string {
 
 // Validate checks that the required values are present. It runs after any
 // settings.json overrides have been applied, so env vars are optional as
-// long as the values are configured through the web UI.
+// long as the values are configured through the web UI. At least one media
+// server has to be fully configured: either jellyfin (url + api key) or plex
+// (url + token).
 func (c *Config) Validate() error {
 	var missing []string
 	if c.DiscordClientSecret == "" {
 		missing = append(missing, "DISCORD_CLIENT_SECRET")
 	}
-	if c.JellyfinURL == "" {
-		missing = append(missing, "JELLYFIN_URL")
-	}
-	if c.JellyfinAPIKey == "" {
-		missing = append(missing, "JELLYFIN_API_KEY")
+	jellyfinConfigured := c.JellyfinURL != "" && c.JellyfinAPIKey != ""
+	plexConfigured := c.PlexURL != "" && c.PlexToken != ""
+	if !jellyfinConfigured && !plexConfigured {
+		missing = append(missing, "a media server: JELLYFIN_URL+JELLYFIN_API_KEY or PLEX_URL+PLEX_TOKEN")
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))

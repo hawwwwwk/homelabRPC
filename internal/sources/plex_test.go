@@ -1,0 +1,418 @@
+package sources
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/hawwwwwk/homelabRPC/internal/config"
+)
+
+// plexXML builds a minimal /status/sessions response for the timing tests.
+func plexXML(viewOffset int64, state string) string {
+	return `<MediaContainer size="1"><Video ratingKey="ep" type="episode" title="The Pilot" duration="8520000" viewOffset="` +
+		strconv.FormatInt(viewOffset, 10) + `"><Player state="` + state + `"/></Video></MediaContainer>`
+}
+
+func TestPlexPollPlaybackTiming(t *testing.T) {
+	samples := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/status/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(<-samples))
+	}))
+	defer server.Close()
+	source := NewPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"}, slog.Default())
+
+	feed := func(t *testing.T, xml string) *NowPlaying {
+		t.Helper()
+		samples <- xml
+		np, err := source.Poll(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return np
+	}
+
+	// playing: start re-anchored to (poll time - 60s)
+	samples <- plexXML(60_000, "playing")
+	t0 := time.Now()
+	np, err := source.Poll(t.Context())
+	t1 := time.Now()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np == nil {
+		t.Fatal("expected a now playing item")
+	}
+	firstStart := np.Start
+	if firstStart.IsZero() || firstStart.Before(t0.Add(-60*time.Second)) || firstStart.After(t1.Add(-60*time.Second)) {
+		t.Errorf("start = %v; want within [%v, %v]", firstStart, t0.Add(-60*time.Second), t1.Add(-60*time.Second))
+	}
+	if np.Duration != 8520*time.Second || np.Paused || np.Source != "plex" {
+		t.Errorf("got duration=%v paused=%t source=%q; want 2h22m false plex", np.Duration, np.Paused, np.Source)
+	}
+
+	// same position a moment later: the timer must not move
+	if np = feed(t, plexXML(60_000, "playing")); !np.Start.Equal(firstStart) {
+		t.Errorf("start = %v; want unchanged %v", np.Start, firstStart)
+	}
+
+	// paused: the timer drops entirely
+	if np = feed(t, plexXML(60_000, "paused")); !np.Start.IsZero() || !np.Paused {
+		t.Errorf("paused poll: start=%v paused=%t; want zero start, paused", np.Start, np.Paused)
+	}
+
+	// resumed after the pause: re-anchored to (poll time - 61s)
+	samples <- plexXML(61_000, "playing")
+	t0 = time.Now()
+	np, err = source.Poll(t.Context())
+	t1 = time.Now()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np.Start.IsZero() || np.Start.Before(t0.Add(-61*time.Second)) || np.Start.After(t1.Add(-61*time.Second)) {
+		t.Errorf("resumed start = %v; want within [%v, %v]", np.Start, t0.Add(-61*time.Second), t1.Add(-61*time.Second))
+	}
+
+	// a 60s seek jumps the anchor past the 2s reporting-lag threshold
+	if np = feed(t, plexXML(121_000, "playing")); np.Start.IsZero() {
+		t.Error("seeked start is zero; want re-anchored")
+	}
+}
+
+const episodeXML = `<MediaContainer size="1">
+  <Video ratingKey="12" type="episode" title="The Pilot" grandparentTitle="Some Show"
+         grandparentRatingKey="10" grandparentThumb="/library/series/10/poster.jpg"
+         parentIndex="1" index="2" year="2024" duration="1320000" viewOffset="60000"
+         thumb="/library/episode/12/thumb.jpg">
+    <User id="1" title="iris"/>
+    <Player state="playing"/>
+  </Video>
+</MediaContainer>`
+
+func TestPlexPollEpisodeMapping(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(episodeXML))
+	}))
+	defer server.Close()
+	source := NewPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"}, slog.Default())
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np == nil {
+		t.Fatal("expected a now playing item")
+	}
+	if np.Source != "plex" || np.ItemID != "12" || np.MediaType != "Episode" {
+		t.Errorf("got source=%q id=%q type=%q; want plex 12 Episode", np.Source, np.ItemID, np.MediaType)
+	}
+	if np.Title != "Some Show" {
+		t.Errorf("title = %q; want the series name", np.Title)
+	}
+	if np.State != "S1E2 | The Pilot" {
+		t.Errorf("state = %q; want S1E2 | The Pilot", np.State)
+	}
+	if np.Season != 1 || np.EpisodeNum != 2 || np.EpisodeName != "The Pilot" || np.Year != 2024 {
+		t.Errorf("got season=%d ep=%d name=%q year=%d; want 1 2 The Pilot 2024", np.Season, np.EpisodeNum, np.EpisodeName, np.Year)
+	}
+	// the series name must not leak into the music template fields
+	if np.Artists != "" || np.Album != "" {
+		t.Errorf("got artists=%q album=%q; want empty on episodes", np.Artists, np.Album)
+	}
+	if np.Duration != 22*time.Minute {
+		t.Errorf("duration = %v; want 22m", np.Duration)
+	}
+}
+
+func TestPlexPollTrackMapping(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`<MediaContainer size="1">
+  <Track ratingKey="77" type="track" title="Some Track" grandparentTitle="Artist Name"
+         parentTitle="Album Name" index="3" duration="210000" viewOffset="1000">
+    <User title="iris"/>
+    <Player state="playing"/>
+  </Track>
+</MediaContainer>`))
+	}))
+	defer server.Close()
+	source := NewPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"}, slog.Default())
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np == nil {
+		t.Fatal("expected a now playing item")
+	}
+	if np.MediaType != "Audio" || np.Title != "Some Track" {
+		t.Errorf("got type=%q title=%q; want Audio Some Track", np.MediaType, np.Title)
+	}
+	if np.Artists != "Artist Name" || np.Album != "Album Name" {
+		t.Errorf("got artists=%q album=%q; want Artist Name / Album Name", np.Artists, np.Album)
+	}
+	if np.State != "Artist Name | Album Name" {
+		t.Errorf("state = %q; want Artist Name | Album Name", np.State)
+	}
+}
+
+func TestPlexPollMovieYearFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`<MediaContainer size="1">
+  <Video ratingKey="5" type="movie" title="Big Buck Bunny" originallyAvailableAt="2008-04-06"
+         duration="596000" viewOffset="0"><Player state="playing"/></Video>
+</MediaContainer>`))
+	}))
+	defer server.Close()
+	source := NewPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"}, slog.Default())
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np == nil {
+		t.Fatal("expected a now playing item")
+	}
+	if np.MediaType != "Movie" || np.Year != 2008 || np.State != "" {
+		t.Errorf("got type=%q year=%d state=%q; want Movie 2008 empty state", np.MediaType, np.Year, np.State)
+	}
+}
+
+// TestPlexPollUsernameFilter checks the PLEX_USERNAME filter against the
+// session's User title subelement.
+func TestPlexPollUsernameFilter(t *testing.T) {
+	cases := []struct {
+		name     string
+		filter   string
+		filtered bool // filter configured, session belongs to someone else
+	}{
+		{"match", "someone", false},
+		{"mismatch", "iris", true},
+		{"no filter", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(`<MediaContainer>
+  <Video ratingKey="1" type="movie" title="M"><User title="someone"/><Player state="playing"/></Video>
+</MediaContainer>`))
+			}))
+			defer server.Close()
+			cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token", PlexUsername: c.filter}
+			source := NewPlex(cfg, slog.Default())
+			np, err := source.Poll(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.filtered && np != nil {
+				t.Errorf("got np=%+v; want nil (filtered out)", np)
+			}
+			if !c.filtered && np == nil {
+				t.Error("got nil; want a now playing item")
+			}
+		})
+	}
+}
+
+// TestPlexPollPrefersPlayingSession checks that a paused session does not win
+// over an actively playing one.
+func TestPlexPollPrefersPlayingSession(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`<MediaContainer>
+  <Video ratingKey="1" type="movie" title="Paused One"><Player state="paused"/></Video>
+  <Video ratingKey="2" type="movie" title="Active One"><Player state="playing"/></Video>
+</MediaContainer>`))
+	}))
+	defer server.Close()
+	source := NewPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"}, slog.Default())
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np == nil || np.Title != "Active One" {
+		t.Errorf("got %v; want the playing session", np)
+	}
+}
+
+// TestPlexArtworkURLs covers both artwork shapes: with PublicArtURL the image
+// goes through the padding endpoint (episodes use the series poster), without
+// it the plex url carries the token in the query string.
+func TestPlexArtworkURLs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(episodeXML))
+	}))
+	defer server.Close()
+
+	t.Run("padded endpoint", func(t *testing.T) {
+		cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token", PublicArtURL: "http://pad.example"}
+		source := NewPlex(cfg, slog.Default())
+		np, err := source.Poll(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// episodes point at the series, not the episode itself
+		if want := "http://pad.example/art/plex/10"; np.ImageURL != want {
+			t.Errorf("image URL = %q; want %q", np.ImageURL, want)
+		}
+	})
+
+	t.Run("direct url with token", func(t *testing.T) {
+		cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token"}
+		source := NewPlex(cfg, slog.Default())
+		np, err := source.Poll(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := server.URL + "/library/series/10/poster.jpg?X-Plex-Token=test-token"
+		if np.ImageURL != want {
+			t.Errorf("image URL = %q; want %q", np.ImageURL, want)
+		}
+	})
+}
+
+// TestPlexSeriesArtworkPNG walks the padding endpoint's fetch chain: metadata
+// lookup, image download (both with the auth header) and square padding, with
+// the result cached per ratingKey.
+func TestPlexSeriesArtworkPNG(t *testing.T) {
+	var src bytes.Buffer
+	wide := image.NewRGBA(image.Rect(0, 0, 200, 50))
+	for x := range 200 {
+		for y := range 50 {
+			wide.Set(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 128, A: 255})
+		}
+	}
+	if err := png.Encode(&src, wide); err != nil {
+		t.Fatal(err)
+	}
+
+	var metaLookups, imageLookups int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Plex-Token") != "test-token" {
+			t.Errorf("X-Plex-Token = %q; want test-token", r.Header.Get("X-Plex-Token"))
+		}
+		switch r.URL.Path {
+		case "/library/metadata/12":
+			metaLookups++
+			w.Write([]byte(`<MediaContainer><Video ratingKey="12" thumb="/library/items/12/poster.jpg"/></MediaContainer>`))
+		case "/library/items/12/poster.jpg":
+			imageLookups++
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Write(src.Bytes())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	source := NewPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"}, slog.Default())
+
+	data, ctype, err := source.SeriesArtworkPNG(t.Context(), "12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctype != "image/png" {
+		t.Errorf("ctype = %q; want image/png", ctype)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != artSize || b.Dy() != artSize {
+		t.Errorf("padded size = %dx%d; want %dx%d", b.Dx(), b.Dy(), artSize, artSize)
+	}
+
+	// the second call is served from the cache
+	if _, _, err := source.SeriesArtworkPNG(t.Context(), "12"); err != nil {
+		t.Fatal(err)
+	}
+	if metaLookups != 1 || imageLookups != 1 {
+		t.Errorf("metadata lookups=%d image downloads=%d; want 1 and 1", metaLookups, imageLookups)
+	}
+}
+
+// TestPlexPollEmptyResetsPlayback checks the clear path: an empty container
+// reports nothing and drops the cached playback.
+func TestPlexPollEmptyResetsPlayback(t *testing.T) {
+	body := `<MediaContainer size="1"><Video ratingKey="1" type="movie" title="M"><Player state="playing"/></Video></MediaContainer>`
+	empty := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if empty {
+			w.Write([]byte(`<MediaContainer size="0"/>`))
+			return
+		}
+		w.Write([]byte(body))
+	}))
+	defer server.Close()
+	source := NewPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"}, slog.Default())
+
+	if _, err := source.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if source.CurrentPlayback() == nil {
+		t.Fatal("expected cached playback after the first poll")
+	}
+	empty = true
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np != nil {
+		t.Errorf("got np=%+v; want nil", np)
+	}
+	if source.CurrentPlayback() != nil {
+		t.Error("cached playback survived an empty session list")
+	}
+	if !source.Healthy() {
+		t.Error("healthy = false; want true after a successful poll")
+	}
+}
+
+func TestPlexStateLine(t *testing.T) {
+	cases := []struct {
+		name string
+		sess plexSession
+		want string
+	}{
+		{"artist and album", plexSession{GrandparentTitle: "A", ParentTitle: "B"}, "A | B"},
+		{"artist only", plexSession{GrandparentTitle: "A"}, "A"},
+		{"album only", plexSession{ParentTitle: "B"}, "B"},
+		{"neither", plexSession{}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := plexStateLine(c.sess); got != c.want {
+				t.Errorf("plexStateLine = %q; want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestPlexYear(t *testing.T) {
+	cases := []struct {
+		name string
+		sess plexSession
+		want int
+	}{
+		{"year attribute wins", plexSession{Year: 2020, OriginallyAvailableAt: "1999-01-01"}, 2020},
+		{"falls back to originally available", plexSession{OriginallyAvailableAt: "2008-04-06"}, 2008},
+		{"garbage date", plexSession{OriginallyAvailableAt: "nope"}, 0},
+		{"nothing", plexSession{}, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := plexYear(c.sess); got != c.want {
+				t.Errorf("plexYear = %d; want %d", got, c.want)
+			}
+		})
+	}
+}

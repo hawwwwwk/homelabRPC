@@ -269,6 +269,13 @@ func TestBuildActivityBadgeModes(t *testing.T) {
 	if a.Assets != nil && a.Assets.SmallImage != "" {
 		t.Errorf("small image = %q; want none without a logo icon", a.Assets.SmallImage)
 	}
+	// the logo badge follows the item's source
+	icons.PlexLogo = "plex-icon"
+	p := &sources.NowPlaying{Title: "Some Show", MediaType: "Episode", Source: "plex"}
+	a = buildActivity("Jellyfin", p, cover, icons, "logo", true, true, config.Formats{}, "off")
+	if a.Assets == nil || a.Assets.SmallImage != "plex-icon" || a.Assets.SmallText != "plex" {
+		t.Errorf("plex logo badge = %+v; want plex-icon/plex", a.Assets)
+	}
 }
 
 func TestActivityNameUsesGlobalThenMediaSpecificName(t *testing.T) {
@@ -284,8 +291,15 @@ func TestActivityNameUsesGlobalThenMediaSpecificName(t *testing.T) {
 	if got := activityName(cfg, &sources.NowPlaying{MediaType: "Audio"}); got != "jf listen" {
 		t.Fatalf("listening name = %q", got)
 	}
+	// plex items pick the plex names
+	if got := activityName(cfg, &sources.NowPlaying{Source: "plex", MediaType: "Episode"}); got != "plex watch" {
+		t.Fatalf("plex watching name = %q", got)
+	}
+	if got := activityName(cfg, &sources.NowPlaying{Source: "plex", MediaType: "Audio"}); got != "plex listen" {
+		t.Fatalf("plex listening name = %q", got)
+	}
 	cfg.ActivityName = "custom"
-	if got := activityName(cfg, &sources.NowPlaying{MediaType: "Audio"}); got != "custom" {
+	if got := activityName(cfg, &sources.NowPlaying{Source: "plex", MediaType: "Audio"}); got != "custom" {
 		t.Fatalf("global override = %q", got)
 	}
 }

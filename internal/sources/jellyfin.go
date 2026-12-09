@@ -24,6 +24,9 @@ import (
 )
 
 type NowPlaying struct {
+	// Source identifies which media server reported the item ("jellyfin" or
+	// "plex"); the presence layer uses it to pick the activity name and logo.
+	Source    string
 	ItemID    string
 	Title     string // main line (movie/series/track name)
 	State     string // secondary line (episode info, artist...)
@@ -244,6 +247,7 @@ func (s *Source) Poll(ctx context.Context) (*NowPlaying, error) {
 	dur := time.Duration(it.RunTimeTicks) * 100 * time.Nanosecond
 
 	np := &NowPlaying{
+		Source:    "jellyfin",
 		ItemID:    it.ID,
 		MediaType: it.Type,
 		Title:     it.Name,
@@ -663,6 +667,19 @@ func padSquarePNG(src []byte) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// PreferPlayback merges two sources' results: the actively playing one wins,
+// and when both are paused (or both playing) the first argument wins. Either
+// side may be nil.
+func PreferPlayback(a, b *NowPlaying) *NowPlaying {
+	if a == nil {
+		return b
+	}
+	if b == nil || !a.Paused || b.Paused {
+		return a
+	}
+	return b
 }
 
 func stateLine(it item) string {

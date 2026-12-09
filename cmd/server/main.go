@@ -57,6 +57,7 @@ func main() {
 	oauth := discord.NewOAuth(cfg, store, log)
 	gw := discord.NewGateway(oauth, cfg.DiscordClientID, cfg.Debug, log)
 	jelly := sources.NewJellyfin(cfg, log)
+	plex := sources.NewPlex(cfg, log)
 
 	if pref := prefs.Get().ArtPreference; pref != "" {
 		if err := jelly.SetArtPreference(pref); err != nil {
@@ -65,9 +66,9 @@ func main() {
 	}
 
 	go gw.Run(ctx)
-	go pollLoop(ctx, log, oauth, gw, jelly, cfg)
+	go pollLoop(ctx, log, oauth, gw, jelly, plex, cfg)
 
-	webSrv := web.New(cfg, oauth, gw, jelly, prefs, log)
+	webSrv := web.New(cfg, oauth, gw, jelly, plex, prefs, log)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -94,7 +95,7 @@ func main() {
 	// container restart policy brings us right back
 }
 
-func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, cfg *config.Config) {
+func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, plex *sources.PlexSource, cfg *config.Config) {
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()
 	var imageURL, imageAsset string
@@ -105,17 +106,29 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 		{url: cfg.PauseIconURL},
 		{url: cfg.PlayIconURL},
 		{url: cfg.JellyfinIconURL},
+		{url: cfg.PlexIconURL},
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			np, err := jelly.Poll(ctx)
-			if err != nil {
-				log.Warn("jellyfin poll", "error", err)
-				continue
+			// both sources are polled every tick; a failing one is skipped
+			// for this tick instead of clearing the presence
+			var jnp, pnp *sources.NowPlaying
+			if cfg.JellyfinURL != "" && cfg.JellyfinAPIKey != "" {
+				var err error
+				if jnp, err = jelly.Poll(ctx); err != nil {
+					log.Warn("jellyfin poll", "error", err)
+				}
 			}
+			if cfg.PlexURL != "" && cfg.PlexToken != "" {
+				var err error
+				if pnp, err = plex.Poll(ctx); err != nil {
+					log.Warn("plex poll", "error", err)
+				}
+			}
+			np := sources.PreferPlayback(jnp, pnp)
 			if np == nil {
 				gw.SetActivity(nil)
 				continue
@@ -138,9 +151,10 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				badges[i].resolve(ctx, oauth, log)
 			}
 			gw.SetActivity(presence.ForPlayback(cfg, np, imageAsset, presence.BadgeIcons{
-				Pause: badges[0].asset,
-				Play:  badges[1].asset,
-				Logo:  badges[2].asset,
+				Pause:    badges[0].asset,
+				Play:     badges[1].asset,
+				Logo:     badges[2].asset,
+				PlexLogo: badges[3].asset,
 			}))
 		}
 	}
