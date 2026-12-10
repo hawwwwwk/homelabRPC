@@ -12,7 +12,9 @@
     padding: clamp(1rem, 5vw, 3rem) 1rem;
   }
   /* two-column layout: the main window plus the please-fix aside on the
-     right, stacking below it on narrow screens */
+     right, stacking below it on narrow screens. main does not grow, so
+     justify-content centers it whether the aside sits beside it or is
+     hidden and out of the layout */
   .page {
     display: flex;
     align-items: flex-start;
@@ -22,16 +24,17 @@
     margin: 0 auto;
   }
   main {
-    flex: 1 1 auto;
+    flex: 0 1 560px;
     min-width: 0;
-    max-width: 560px;
     overflow-wrap: anywhere;
   }
   aside.fixes { flex: 0 0 240px; }
   @media (max-width: 860px) {
-    .page { flex-direction: column; }
-    main { max-width: none; }
-    aside.fixes { flex-basis: auto; }
+    /* column mode: the cross axis is horizontal, so stretch would fight
+       the max-widths; center the items and let them size themselves */
+    .page { flex-direction: column; align-items: center; }
+    main { flex-basis: auto; width: 100%; max-width: 560px; }
+    aside.fixes { flex-basis: auto; width: 100%; max-width: 560px; }
   }
   .title-bar-text {
     margin: 0;
@@ -750,8 +753,8 @@
     <p class="status-bar-field version">v{{.Version}}</p>
   </div>
 </main>
-<aside class="fixes">
-  <div class="window glass active" id="fixes-window" {{if not .JellyfinMultiUser}}hidden{{end}}>
+<aside class="fixes" id="fixes-aside" {{if not .JellyfinMultiUser}}hidden{{end}}>
+  <div class="window glass active">
     <div class="title-bar">
       <h2 class="title-bar-text">please fix</h2>
     </div>
@@ -887,9 +890,10 @@
       setText($("plex-text"), plexText[d.plexState] || d.plexState);
     }
     // the please fix aside: each item shows while its issue applies, and
-    // the window hides itself once nothing is left to fix
+    // the whole aside leaves the layout once nothing is left to fix, which
+    // lets the main window re-center
     $("fix-jf-users").hidden = !d.jellyfinMultiUser;
-    $("fixes-window").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
+    $("fixes-aside").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
   }
 
   let settingsRevision = 0;

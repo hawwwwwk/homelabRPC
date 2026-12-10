@@ -987,8 +987,9 @@ func TestHandleConfigGetServesPlaybackPriority(t *testing.T) {
 }
 
 // TestStatusJellyfinMultiUser checks the flag behind the "please fix" aside:
-// it is set whenever the jellyfin server lists more than one user, and stays
-// clear for single-user servers.
+// it is set when the jellyfin server lists more than one user and no username
+// is pinned, and stays clear once a username is pinned or the server has a
+// single user.
 func TestStatusJellyfinMultiUser(t *testing.T) {
 	statusFor := func(t *testing.T, cfg *config.Config, usersJSON string) (viewData, int) {
 		t.Helper()
@@ -1045,11 +1046,14 @@ func TestStatusJellyfinMultiUser(t *testing.T) {
 		t.Errorf("user fetches = %d, want 1", calls)
 	}
 
-	// pinning a username doesn't hide the item: the issue shows while the
-	// server lists more than one user
-	d, _ = statusFor(t, &config.Config{JellyfinUsername: "ethan"}, `[{"Name":"ethan"},{"Name":"mom"}]`)
-	if !d.JellyfinMultiUser {
-		t.Error("jellyfinMultiUser = false with a pinned username and two users, want true")
+	// pinning a username resolves the issue even with two users still
+	// listed, and the user list is not fetched at all
+	d, calls = statusFor(t, &config.Config{JellyfinUsername: "ethan"}, `[{"Name":"ethan"},{"Name":"mom"}]`)
+	if d.JellyfinMultiUser {
+		t.Error("jellyfinMultiUser = true after pinning a username, want false")
+	}
+	if calls != 0 {
+		t.Errorf("user fetches = %d, want 0 when a username is pinned", calls)
 	}
 
 	// a single-user server never triggers it
