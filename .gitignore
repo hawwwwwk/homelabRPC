@@ -5,4 +5,5 @@ homelabrpc
 /.vscode
 nul
 notepad.txt
-agents.md
+# agents.md in any case (linux fs is case-sensitive)
+[Aa][Gg][Ee][Nn][Tt][Ss].md
