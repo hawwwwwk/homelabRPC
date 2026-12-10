@@ -86,7 +86,7 @@ func TestPresenceTogglesEnvOverride(t *testing.T) {
 	}
 }
 
-func TestArtRelayDefaultIsLitterbox(t *testing.T) {
+func TestArtRelayDefaultIsOff(t *testing.T) {
 	os.Unsetenv("ART_RELAY")
 	c, err := Load()
 	if err != nil {

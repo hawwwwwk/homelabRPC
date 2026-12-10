@@ -49,8 +49,8 @@ const (
 	// the cover badge preference: "off", "logo", "pause" or "playpause"
 	DefaultBadgeMode = "pause"
 	// where artwork from lan-only media servers is uploaded so discord can
-	// fetch it: "litterbox" or "off"
-	DefaultArtRelay = "litterbox"
+	// fetch it: "litterbox" or "off", opt-in so nothing uploads unless asked
+	DefaultArtRelay = "off"
 	// the web ui shows these as the default template text. saving them
 	// unchanged maps back to an empty template so media without the
 	// placeholders (e.g. movies) keep their empty default lines

@@ -87,7 +87,7 @@ then open <http://localhost:8097> and hit **connect discord**.
 | `JELLYFIN_ICON_URL` | no | jellyfin icon from this repo | public image url for the jellyfin logo badge |
 | `PLEX_ICON_URL` | no | plex icon from this repo | public image url for the plex logo badge |
 | `PUBLIC_ART_URL` | no | (blank) | public base url of this server, enables padded square artwork proxied through it |
-| `ART_RELAY` | no | `litterbox` | where artwork from lan-only servers is uploaded for discord to fetch: `litterbox` or `off` |
+| `ART_RELAY` | no | `off` | where artwork from lan-only servers is uploaded for discord to fetch: `litterbox` or `off` |
 | `SHOW_PROGRESS` | no | `1` | include the playback progress bar in the presence |
 | `SHOW_PAUSED` | no | `1` | keep the presence visible while paused, `0` clears it instead |
 | `LISTEN_ART` | no | `album` | listening artwork: `album` cover or `artist` photo (needs artist images in jellyfin) |
