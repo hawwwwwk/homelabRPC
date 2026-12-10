@@ -360,6 +360,69 @@
       </div>
     </fieldset>
 
+    <fieldset class="general">
+      <details id="general-details">
+        <summary>general</summary>
+        <div class="has-space">
+          <div class="field">
+            <label>playback priority</label>
+            <div id="prio-list"></div>
+            <div class="hint">drag to reorder. priority breaks ties</div>
+          </div>
+          <div class="save-row">
+            <button id="prio-save" type="button" class="default">save priority</button>
+          </div>
+          <div id="prio-msg" style="display:none"></div>
+          <div class="field">
+            <label for="cfg-activity-name">global activity name override</label>
+            <div class="field-row">
+              <button type="button" class="reset-btn" data-reset="cfg-activity-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+              <input id="cfg-activity-name" type="text" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="hint">leave blank to use the per-source names in the jellyfin and plex sections</div>
+          </div>
+          <div class="field">
+            <label for="cfg-poll-interval">poll interval (seconds)</label>
+            <div class="field-row">
+              <button type="button" class="reset-btn" data-reset="cfg-poll-interval" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+              <input id="cfg-poll-interval" type="number" min="1" step="1">
+            </div>
+          </div>
+          <div class="field">
+            <label for="cfg-art-relay">art relay</label>
+            <select id="cfg-art-relay">
+              <option value="off">off</option>
+              <option value="litterbox">litterbox (catbox)</option>
+            </select>
+            <div class="hint">uploads artwork from lan-only plex servers to a public temp host so discord can load it, litterbox deletes files after 12 hours</div>
+          </div>
+          <details id="advanced-details">
+            <summary>advanced</summary>
+            <div class="hint">leave these alone unless you know what you're doing. the defaults are required by the shipped discord app, wrong values will break login or presence.</div>
+            <div class="field">
+              <label for="cfg-redirect-uri">discord redirect uri</label>
+              <div class="field-row">
+                <button type="button" class="reset-btn" data-reset="cfg-redirect-uri" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                <input id="cfg-redirect-uri" type="text" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfg-scopes">discord scopes</label>
+              <div class="field-row">
+                <button type="button" class="reset-btn" data-reset="cfg-scopes" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                <input id="cfg-scopes" type="text" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+          </details>
+          <div class="save-row">
+            <button id="general-save" type="button" class="default">save</button>
+          </div>
+          <div id="general-msg" style="display:none"></div>
+          <div class="hint save-hint">saving restarts the server, empty fields keep their current value</div>
+        </div>
+      </details>
+    </fieldset>
+
     <fieldset class="jf">
       <details id="jf-details" open>
         <summary>Jellyfin</summary>
@@ -651,69 +714,6 @@
               <div id="plex-listen-msg" style="display:none"></div>
             </div>
           </details>
-        </div>
-      </details>
-    </fieldset>
-
-    <fieldset class="general">
-      <details id="general-details">
-        <summary>general</summary>
-        <div class="has-space">
-          <div class="field">
-            <label>playback priority</label>
-            <div id="prio-list"></div>
-            <div class="hint">drag to reorder. priority breaks ties</div>
-          </div>
-          <div class="save-row">
-            <button id="prio-save" type="button" class="default">save priority</button>
-          </div>
-          <div id="prio-msg" style="display:none"></div>
-          <div class="field">
-            <label for="cfg-activity-name">global activity name override</label>
-            <div class="field-row">
-              <button type="button" class="reset-btn" data-reset="cfg-activity-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
-              <input id="cfg-activity-name" type="text" autocomplete="off" spellcheck="false">
-            </div>
-            <div class="hint">leave blank to use the per-source names in the jellyfin and plex sections</div>
-          </div>
-          <div class="field">
-            <label for="cfg-poll-interval">poll interval (seconds)</label>
-            <div class="field-row">
-              <button type="button" class="reset-btn" data-reset="cfg-poll-interval" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
-              <input id="cfg-poll-interval" type="number" min="1" step="1">
-            </div>
-          </div>
-          <div class="field">
-            <label for="cfg-art-relay">art relay</label>
-            <select id="cfg-art-relay">
-              <option value="off">off</option>
-              <option value="litterbox">litterbox (catbox)</option>
-            </select>
-            <div class="hint">uploads artwork from lan-only plex servers to a public temp host so discord can load it, litterbox deletes files after 12 hours</div>
-          </div>
-          <details id="advanced-details">
-            <summary>advanced</summary>
-            <div class="hint">leave these alone unless you know what you're doing. the defaults are required by the shipped discord app, wrong values will break login or presence.</div>
-            <div class="field">
-              <label for="cfg-redirect-uri">discord redirect uri</label>
-              <div class="field-row">
-                <button type="button" class="reset-btn" data-reset="cfg-redirect-uri" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
-                <input id="cfg-redirect-uri" type="text" autocomplete="off" spellcheck="false">
-              </div>
-            </div>
-            <div class="field">
-              <label for="cfg-scopes">discord scopes</label>
-              <div class="field-row">
-                <button type="button" class="reset-btn" data-reset="cfg-scopes" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
-                <input id="cfg-scopes" type="text" autocomplete="off" spellcheck="false">
-              </div>
-            </div>
-          </details>
-          <div class="save-row">
-            <button id="general-save" type="button" class="default">save</button>
-          </div>
-          <div id="general-msg" style="display:none"></div>
-          <div class="hint save-hint">saving restarts the server, empty fields keep their current value</div>
         </div>
       </details>
     </fieldset>
