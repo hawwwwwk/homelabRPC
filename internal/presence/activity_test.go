@@ -303,3 +303,20 @@ func TestActivityNameUsesGlobalThenMediaSpecificName(t *testing.T) {
 		t.Fatalf("global override = %q", got)
 	}
 }
+
+// TestForPlaybackBadgeIsJellyfinOnly checks the cover badge preference is
+// scoped to jellyfin items: plex items never get a corner badge even when the
+// setting would give jellyfin one.
+func TestForPlaybackBadgeIsJellyfinOnly(t *testing.T) {
+	icons := BadgeIcons{Pause: "pause-icon", Play: "play-icon", Logo: "jellyfin-icon", PlexLogo: "plex-icon"}
+	cover := "mp:external/cover"
+	cfg := &config.Config{Badge: "playpause"}
+	jf := &sources.NowPlaying{Title: "Some Show", MediaType: "Episode", Source: "jellyfin"}
+	if a := ForPlayback(cfg, jf, cover, icons); a.Assets == nil || a.Assets.SmallImage != "play-icon" {
+		t.Errorf("jellyfin small = %+v, want the play badge", a.Assets)
+	}
+	px := &sources.NowPlaying{Title: "Some Show", MediaType: "Episode", Source: "plex"}
+	if a := ForPlayback(cfg, px, cover, icons); a.Assets != nil && a.Assets.SmallImage != "" {
+		t.Errorf("plex small = %q, want no badge for plex", a.Assets.SmallImage)
+	}
+}

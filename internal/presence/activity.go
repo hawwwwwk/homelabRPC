@@ -25,7 +25,13 @@ type BadgeIcons struct {
 // passes Discord asset keys, while the browser preview uses direct image URLs.
 func ForPlayback(cfg *config.Config, np *sources.NowPlaying, imageAsset string, icons BadgeIcons) *discord.Activity {
 	showProgress, showPaused := cfg.Presence()
-	return buildActivity(activityName(cfg, np), np, imageAsset, icons, cfg.BadgeMode(), showProgress, showPaused, cfg.Formats(), cfg.ListenHoverMode())
+	// the cover badge preference lives in the jellyfin section for now, so
+	// plex items never get a corner badge regardless of the setting
+	badgeMode := cfg.BadgeMode()
+	if np.Source == "plex" {
+		badgeMode = "off"
+	}
+	return buildActivity(activityName(cfg, np), np, imageAsset, icons, badgeMode, showProgress, showPaused, cfg.Formats(), cfg.ListenHoverMode())
 }
 
 func activityName(cfg *config.Config, np *sources.NowPlaying) string {
