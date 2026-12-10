@@ -35,10 +35,12 @@ func (f *fakePlexAuth) CreatePin(ctx context.Context) (*plexauth.Pin, error) {
 
 func (f *fakePlexAuth) PollPin(ctx context.Context, id int) (*plexauth.Pin, error) {
 	f.pollCount++
+	// the real client rebuilds the link on every poll, so model that here too
+	link := "https://app.plex.tv/auth#?clientID=x&code=" + f.pinCode
 	if !f.authorized {
-		return &plexauth.Pin{ID: id, Code: f.pinCode}, nil
+		return &plexauth.Pin{ID: id, Code: f.pinCode, Link: link}, nil
 	}
-	return &plexauth.Pin{ID: id, Code: f.pinCode, AuthToken: f.authToken}, nil
+	return &plexauth.Pin{ID: id, Code: f.pinCode, AuthToken: f.authToken, Link: link}, nil
 }
 
 func (f *fakePlexAuth) FetchUser(ctx context.Context, token string) (*plexauth.User, error) {
@@ -124,6 +126,11 @@ func TestPlexSigninStatusPendingThenAuthorized(t *testing.T) {
 	}
 	if v.State != "pending" {
 		t.Errorf("state = %q; want pending", v.State)
+	}
+	// every pending poll must carry the link, or the ui's open button dies
+	// after the first poll
+	if !strings.Contains(v.Link, "code=ABCD-1234") {
+		t.Errorf("link = %q; want it to carry the code on pending polls", v.Link)
 	}
 
 	// authorize the fake, poll again: now authorized with the server listed

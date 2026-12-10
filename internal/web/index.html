@@ -991,7 +991,9 @@
     if (plexPollTimer) { clearTimeout(plexPollTimer); plexPollTimer = null; }
   }
   function plexSetLink(link) {
-    plexSignInLink = link || "";
+    // ignore empty: a poll response without a link must not wipe the one we
+    // already have, or the open button stops working
+    if (link) plexSignInLink = link;
   }
   function plexShowPending() {
     plexStopPolling();

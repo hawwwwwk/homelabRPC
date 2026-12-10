@@ -68,6 +68,11 @@ func TestPollPinAuthorized(t *testing.T) {
 	if pin.Expired {
 		t.Error("expired = true; want false")
 	}
+	// the ui keeps showing the auth link across polls, so the poll response
+	// must rebuild it even though the api payload has none
+	if !strings.Contains(pin.Link, "clientID=test-client-id") || !strings.Contains(pin.Link, "code=ABCD-1234") {
+		t.Errorf("link = %q; want it to carry clientID and code", pin.Link)
+	}
 }
 
 func TestPollPinGoneIsExpired(t *testing.T) {

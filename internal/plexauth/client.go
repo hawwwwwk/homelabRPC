@@ -110,6 +110,9 @@ func (c *Client) PollPin(ctx context.Context, id int) (*Pin, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&p); err != nil {
 		return nil, fmt.Errorf("plex poll pin: %w", err)
 	}
+	// the api payload carries no link, so rebuild it from the code. the ui
+	// needs it on every poll, not just the one that created the pin.
+	p.Link = c.linkURL(p.Code)
 	return &p, nil
 }
 
