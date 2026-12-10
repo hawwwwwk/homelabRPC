@@ -236,10 +236,10 @@ func TestBuildActivityBadgeModes(t *testing.T) {
 	icons := BadgeIcons{Pause: "pause-icon", Play: "play-icon", Logo: "jellyfin-icon"}
 	cover := "mp:external/cover"
 	cases := []struct {
-		mode       string
-		paused     bool
-		wantImage  string
-		wantText   string
+		mode      string
+		paused    bool
+		wantImage string
+		wantText  string
 	}{
 		{"off", false, "", ""},
 		{"off", true, "", ""},

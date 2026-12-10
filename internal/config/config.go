@@ -90,22 +90,22 @@ type Config struct {
 	// toggleMu guards the presence toggles and the cover badge mode below:
 	// the web ui rewrites them at runtime while the poll loop reads them,
 	// same deal as nameMu.
-	toggleMu      sync.RWMutex
-	ShowProgress  bool   // include playback timestamps in the presence
-	ShowPaused    bool   // keep publishing presence while paused
-	Badge         string // cover badge preference: "off", "logo", "pause" or "playpause"
+	toggleMu     sync.RWMutex
+	ShowProgress bool   // include playback timestamps in the presence
+	ShowPaused   bool   // keep publishing presence while paused
+	Badge        string // cover badge preference: "off", "logo", "pause" or "playpause"
 
 	// fmtMu guards the presence line templates and the listening artwork
 	// mode: the web ui rewrites them at runtime while the poll loop reads
 	// them, same deal as nameMu. Empty format strings mean "use the default
 	// lines the source builds".
-	fmtMu              sync.RWMutex
-	WatchDetailsFormat string
-	WatchStateFormat   string
+	fmtMu               sync.RWMutex
+	WatchDetailsFormat  string
+	WatchStateFormat    string
 	ListenDetailsFormat string
-	ListenStateFormat  string
-	ListenArt          string // "album" or "artist"
-	ListenHover        string // "off", "title" or "album": cover hover / third line on listening cards
+	ListenStateFormat   string
+	ListenArt           string // "album" or "artist"
+	ListenHover         string // "off", "title" or "album": cover hover / third line on listening cards
 }
 
 // Formats holds the four presence line templates (empty = default behavior).

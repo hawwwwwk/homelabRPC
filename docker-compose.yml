@@ -11,6 +11,10 @@ services:
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET}
       JELLYFIN_URL: ${JELLYFIN_URL}
       JELLYFIN_API_KEY: ${JELLYFIN_API_KEY}
+      # optional plex source, runs alongside jellyfin or instead of it
+      PLEX_URL: ${PLEX_URL:-}
+      PLEX_TOKEN: ${PLEX_TOKEN:-}
+      # PLEX_USERNAME: ${PLEX_USERNAME:-}
       # optional: public/lan base url of this server, enables padded square artwork
       PUBLIC_ART_URL: ${PUBLIC_ART_URL:-}
       # optional presence toggles, both on by default

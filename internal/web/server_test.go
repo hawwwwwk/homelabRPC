@@ -586,3 +586,214 @@ func TestGeneralSettingsApply(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// plexServer serves the two endpoints the plex art endpoint needs: the
+// metadata xml pointing at a thumb, and the thumb itself.
+func plexServer(t *testing.T, thumb []byte) *httptest.Server {
+	t.Helper()
+	plex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/library/metadata/42":
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(`<MediaContainer><Video thumb="/library/arts/42.png"/></MediaContainer>`))
+		case "/library/arts/42.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(thumb)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(plex.Close)
+	return plex
+}
+
+func TestHandlePlexArtFetchesPaddedPng(t *testing.T) {
+	var src bytes.Buffer
+	wide := image.NewRGBA(image.Rect(0, 0, 200, 50))
+	for x := range 200 {
+		for y := range 50 {
+			wide.Set(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 128, A: 255})
+		}
+	}
+	if err := png.Encode(&src, wide); err != nil {
+		t.Fatal(err)
+	}
+	plex := plexServer(t, src.Bytes())
+
+	cfg := &config.Config{PlexURL: plex.URL, PlexToken: "test-token"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/art/plex/42", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+		t.Errorf("content type = %q; want image/png", ct)
+	}
+	img, _, err := image.Decode(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode padded png: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 1024 {
+		t.Errorf("padded bounds = %dx%d; want 1024x1024", b.Dx(), b.Dy())
+	}
+	if c := img.At(0, 0); color.NRGBAModel.Convert(c).(color.NRGBA).A != 0 {
+		t.Errorf("corner alpha != 0 (want transparent padding)")
+	}
+}
+
+func TestHandlePlexArtRejectsBadIDs(t *testing.T) {
+	cfg := &config.Config{PlexURL: "http://127.0.0.1:1", PlexToken: "test-token"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	for _, id := range []string{"abc!", "%2e%2e", "1/2/3", "12345678901234567890123456789012345678901234567890123456789012345"} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/art/plex/"+id, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("id %q: status = %d; want 404", id, rec.Code)
+		}
+	}
+}
+
+// TestHandleConfigGetPlex checks that the plex url is served, the plex token
+// is only ever reported as set, and the token value never leaks.
+func TestHandleConfigGetPlex(t *testing.T) {
+	cfg := &config.Config{
+		PlexURL:   "http://plex.example",
+		PlexToken: "plex-secret",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "plex-secret") {
+		t.Errorf("plex token leaked in response: %s", rec.Body.String())
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if !v.PlexToken {
+		t.Errorf("plexTokenSet = %v; want true", v.PlexToken)
+	}
+	if v.PlexURL != "http://plex.example" {
+		t.Errorf("plexUrl = %q; want http://plex.example", v.PlexURL)
+	}
+}
+
+// TestHandleConfigPostPlexMerge checks that plex fields merge like the others:
+// url/token set on save, blank token keeps the stored one, blank username
+// clears the filter.
+func TestHandleConfigPostPlexMerge(t *testing.T) {
+	cfg := &config.Config{}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := prefs.Get()
+	start.General.PlexToken = "old-token"
+	start.General.PlexUsername = "ethan"
+	if err := prefs.Set(start); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	body := `{"plexUrl":"http://plex.new","plexToken":"","plexUsername":""}`
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	got := prefs.Get().General
+	if got.PlexURL != "http://plex.new" {
+		t.Errorf("plexUrl = %q; want http://plex.new", got.PlexURL)
+	}
+	if got.PlexToken != "old-token" {
+		t.Errorf("plexToken = %q; want old-token (blank keeps current)", got.PlexToken)
+	}
+	if got.PlexUsername != "" {
+		t.Errorf("plexUsername = %q; want empty (blank clears)", got.PlexUsername)
+	}
+}
+
+// TestStatusPreviewUsesPlex checks the status endpoint previews plex playback
+// with the plex watching name when jellyfin has nothing playing.
+func TestStatusPreviewUsesPlex(t *testing.T) {
+	plex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/status/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<MediaContainer size="1">
+			<Video ratingKey="42" type="movie" title="Big Buck Bunny" duration="60000" viewOffset="15000" year="2008" thumb="/library/arts/42.png">
+				<User title="ethan"/>
+				<Player state="playing"/>
+			</Video>
+		</MediaContainer>`))
+	}))
+	defer plex.Close()
+
+	cfg := &config.Config{
+		PlexURL:            plex.URL,
+		PlexToken:          "test-token",
+		PlexWatchingName:   "Plex",
+		ShowProgress:       true,
+		ShowPaused:         true,
+		WatchDetailsFormat: "",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.Default()
+	oauth := discord.NewOAuth(cfg, store, log)
+	gw := discord.NewGateway(oauth, "client-id", false, log)
+	src := sources.NewPlex(cfg, log)
+	if _, err := src.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, log), src, prefs, log)
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	var d viewData
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Activity == nil {
+		t.Fatal("no activity preview; want the plex movie")
+	}
+	if d.Activity.Heading != "Watching Plex" {
+		t.Errorf("heading = %q; want Watching Plex", d.Activity.Heading)
+	}
+	if d.Activity.Details != "Big Buck Bunny" {
+		t.Errorf("details = %q; want Big Buck Bunny", d.Activity.Details)
+	}
+	if d.Activity.CoverURL == "" {
+		t.Error("cover url missing; want the plex artwork url")
+	}
+}

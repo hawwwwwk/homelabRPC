@@ -77,26 +77,26 @@ func (s *Server) Handler() http.Handler {
 }
 
 type viewData struct {
-	Linked          bool   `json:"linked"`
-	UserName        string `json:"userName"`
-	UserAvatar      string `json:"userAvatar"`
-	GatewayUp       bool   `json:"gatewayUp"`
-	LastError       string `json:"lastError"`
-	JellyfinOK      bool   `json:"jellyfinOK"`
-	JellyfinURL     string `json:"jellyfinURL"`
-	JellyfinConfig  bool   `json:"jellyfinConfigured"`
-	PlexOK          bool   `json:"plexOK"`
-	PlexURL         string `json:"plexURL"`
-	PlexConfigured  bool   `json:"plexConfigured"`
-	ArtPreference   string `json:"artPreference"`
-	ActivityName    string `json:"activityName"`
-	ActivityLine    string `json:"activityLine"`
-	ActivityImage   string `json:"activityImage"`
-	Activity        *activityPreview `json:"activity"`
-	Version         string           `json:"version"`
-	GwState         string           `json:"gwState"`
-	JfState         string           `json:"jfState"`
-	PlexState       string           `json:"plexState"`
+	Linked         bool             `json:"linked"`
+	UserName       string           `json:"userName"`
+	UserAvatar     string           `json:"userAvatar"`
+	GatewayUp      bool             `json:"gatewayUp"`
+	LastError      string           `json:"lastError"`
+	JellyfinOK     bool             `json:"jellyfinOK"`
+	JellyfinURL    string           `json:"jellyfinURL"`
+	JellyfinConfig bool             `json:"jellyfinConfigured"`
+	PlexOK         bool             `json:"plexOK"`
+	PlexURL        string           `json:"plexURL"`
+	PlexConfigured bool             `json:"plexConfigured"`
+	ArtPreference  string           `json:"artPreference"`
+	ActivityName   string           `json:"activityName"`
+	ActivityLine   string           `json:"activityLine"`
+	ActivityImage  string           `json:"activityImage"`
+	Activity       *activityPreview `json:"activity"`
+	Version        string           `json:"version"`
+	GwState        string           `json:"gwState"`
+	JfState        string           `json:"jfState"`
+	PlexState      string           `json:"plexState"`
 }
 
 type activityPreview struct {
@@ -143,15 +143,15 @@ func (s *Server) statusData(ctx context.Context) viewData {
 		}
 	}
 	d := viewData{
-		JellyfinOK:      s.jelly.Healthy(),
-		JellyfinURL:     s.cfg.JellyfinURL,
-		JellyfinConfig:  s.cfg.JellyfinURL != "" && s.cfg.JellyfinAPIKey != "",
-		PlexOK:          s.plex.Healthy(),
-		PlexURL:         s.cfg.PlexURL,
-		PlexConfigured:  s.cfg.PlexURL != "" && s.cfg.PlexToken != "",
-		ArtPreference:   s.jelly.ArtPreference(),
-		ActivityName:    name,
-		Version:         config.Version,
+		JellyfinOK:     s.jelly.Healthy(),
+		JellyfinURL:    s.cfg.JellyfinURL,
+		JellyfinConfig: s.cfg.JellyfinURL != "" && s.cfg.JellyfinAPIKey != "",
+		PlexOK:         s.plex.Healthy(),
+		PlexURL:        s.cfg.PlexURL,
+		PlexConfigured: s.cfg.PlexURL != "" && s.cfg.PlexToken != "",
+		ArtPreference:  s.jelly.ArtPreference(),
+		ActivityName:   name,
+		Version:        config.Version,
 	}
 	if user, ok := s.oauth.User(); ok {
 		d.Linked = true
@@ -659,7 +659,8 @@ func (s *Server) handlePlexArt(w http.ResponseWriter, r *http.Request) {
 // handleArtPreview serves a small sample image (pulled from the fixed sample
 // series) showing what the given artwork preference looks like, so the
 // settings UI can preview each option before saving.
-func (s *Server) handleArtPreview(w http.ResponseWriter, r *http.Request) {	pref := r.PathValue("pref")
+func (s *Server) handleArtPreview(w http.ResponseWriter, r *http.Request) {
+	pref := r.PathValue("pref")
 	if !sources.ValidArtPreference(pref) {
 		http.NotFound(w, r)
 		return

@@ -223,7 +223,7 @@
   .fmt-legend .legend-title { font-weight: bold; margin-bottom: .2rem; }
   .legend-row { display: flex; gap: .4rem; align-items: baseline; margin: .12rem 0; }
   .legend-row code { flex: none; min-width: 7em; }
-  #general-msg, #jf-conn-msg, #jf-presence-msg { text-align: center; margin-top: .5rem; }
+  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg { text-align: center; margin-top: .5rem; }
   /* 7.css hides the real checkbox and paints the box on input+label; keep
      that pairing but stop .field label from forcing it to a block */
   .field input[type="checkbox"] + label { display: inline-flex; margin-bottom: 0; }
@@ -370,7 +370,7 @@
                 <label for="cfg-jf-badge">cover badge</label>
                 <select id="cfg-jf-badge">
                   <option value="off">none</option>
-                  <option value="logo">jellyfin logo</option>
+                  <option value="logo">server logo</option>
                   <option value="pause">paused only</option>
                   <option value="playpause">play / pause</option>
                 </select>
@@ -508,7 +508,39 @@
       <details id="plex-details">
         <summary>plex</summary>
         <div class="has-space">
-          <div class="hint">plex support is planned; these names are ready for when it lands.</div>
+          {{if .PlexConfigured}}
+          <div>{{.PlexURL}}</div>
+          <div>
+            <span id="plex-dot" class="dot {{.PlexState}}" aria-hidden="true"></span>
+            <span id="plex-text">{{if eq .PlexState "ok"}}reachable{{else if eq .PlexState "warn"}}checking...{{else}}unreachable{{end}}</span>
+          </div>
+          {{else}}
+          <div class="hint">plex is not configured; add the server url and token under connection</div>
+          {{end}}
+          <details id="plex-conn-details">
+            <summary>connection</summary>
+            <div class="has-space">
+              <div class="field">
+                <label for="cfg-plex-url">plex url</label>
+                <input id="cfg-plex-url" type="text" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="field">
+                <label for="cfg-plex-token">plex token</label>
+                <input id="cfg-plex-token" type="password" autocomplete="new-password">
+                <div class="hint" id="cfg-plex-token-hint"></div>
+              </div>
+              <div class="field">
+                <label for="cfg-plex-username">plex username</label>
+                <input id="cfg-plex-username" type="text" autocomplete="off" spellcheck="false">
+                <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
+              </div>
+              <div class="save-row">
+                <button id="plex-conn-save" type="button" class="default">save</button>
+              </div>
+              <div id="plex-conn-msg" style="display:none"></div>
+              <div class="hint save-hint">saving restarts the server, blank token keeps the current one</div>
+            </div>
+          </details>
           <details id="plex-watch-details" open>
             <summary>watching</summary>
             <div class="has-space">
@@ -620,6 +652,7 @@
   };
   const gwText = {ok: "gateway connected", warn: "gateway starting up...", bad: "gateway offline"};
   const jfText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
+  const plexText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
 
   const previewImages = ["activity-avatar", "activity-img", "activity-badge"].map($);
   for (const img of previewImages) {
@@ -710,6 +743,12 @@
     renderActivity(d.activity, d.userName, d.userAvatar, d.gatewayUp);
     setDot($("jf-dot"), d.jfState);
     setText($("jf-text"), jfText[d.jfState] || d.jfState);
+    // the plex section only renders its dot when plex is configured
+    const plexDot = $("plex-dot");
+    if (plexDot) {
+      setDot(plexDot, d.plexState);
+      setText($("plex-text"), plexText[d.plexState] || d.plexState);
+    }
   }
 
   let settingsRevision = 0;
@@ -864,6 +903,30 @@
     waitRestart($("jf-conn-msg"));
   });
 
+  // same deal for plex: connection fields save through /api/config
+  $("plex-conn-save").addEventListener("click", async () => {
+    const body = {
+      plexUrl: $("cfg-plex-url").value.trim(),
+      plexToken: $("cfg-plex-token").value,
+      plexUsername: $("cfg-plex-username").value.trim(),
+    };
+    try {
+      const r = await fetch("/api/config", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) {
+        showMsg($("plex-conn-msg"), await r.text(), false);
+        return;
+      }
+    } catch (e) {
+      showMsg($("plex-conn-msg"), "could not save, server unreachable", false);
+      return;
+    }
+    waitRestart($("plex-conn-msg"));
+  });
+
   // config is loaded once on page open because the name fields live in the
   // source sections (open by default), secrets are never sent by the server
   // so their inputs stay empty
@@ -889,6 +952,12 @@
     $("cfg-plex-listen-name").value = c.plexListeningName || "";
     $("cfg-jellyfin-url").value = c.jellyfinUrl || "";
     $("cfg-jellyfin-username").value = c.jellyfinUsername || "";
+    $("cfg-plex-url").value = c.plexUrl || "";
+    $("cfg-plex-username").value = c.plexUsername || "";
+    $("cfg-plex-token").placeholder = c.plexTokenSet ? "•••••••• (already set)" : "not set";
+    $("cfg-plex-token-hint").textContent = c.plexTokenSet
+      ? "a token is stored; leave the field blank to keep it"
+      : "no token stored yet";
     $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
     $("cfg-jf-show-progress").checked = !!c.showProgress;
     $("cfg-jf-show-paused").checked = !!c.showPaused;

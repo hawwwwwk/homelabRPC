@@ -15,10 +15,10 @@ import (
 // badges. The publisher passes resolved Discord asset keys, while the browser
 // preview passes direct image URLs.
 type BadgeIcons struct {
-	Pause     string
-	Play      string
-	Logo      string
-	PlexLogo  string
+	Pause    string
+	Play     string
+	Logo     string
+	PlexLogo string
 }
 
 // ForPlayback builds the activity using the current settings. The publisher
