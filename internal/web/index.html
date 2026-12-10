@@ -304,7 +304,7 @@
         </form>
         {{else}}
         <form method="get" action="/auth/discord">
-          <button type="submit" class="default">connect discord</button>
+          <button type="submit">connect discord</button>
         </form>
         {{end}}
       </div>
@@ -370,7 +370,7 @@
             <div class="hint">drag to reorder. priority breaks ties</div>
           </div>
           <div class="save-row">
-            <button id="prio-save" type="button" class="default">save priority</button>
+            <button id="prio-save" type="button">save priority</button>
           </div>
           <div id="prio-msg" style="display:none"></div>
           <div class="field">
@@ -415,7 +415,7 @@
             </div>
           </details>
           <div class="save-row">
-            <button id="general-save" type="button" class="default">save</button>
+            <button id="general-save" type="button">save</button>
           </div>
           <div id="general-msg" style="display:none"></div>
           <div class="hint save-hint">saving restarts the server, empty fields keep their current value</div>
@@ -450,7 +450,7 @@
                 <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
               </div>
               <div class="save-row">
-                <button id="jf-conn-save" type="button" class="default">save</button>
+                <button id="jf-conn-save" type="button">save</button>
               </div>
               <div id="jf-conn-msg" style="display:none"></div>
               <div class="hint save-hint">saving restarts the server, blank api key keeps the current one</div>
@@ -486,7 +486,7 @@
                 <div class="hint">small badge on the corner of the cover art, jellyfin items only for now</div>
               </div>
               <div class="save-row">
-                <button id="jf-presence-save" type="button" class="default">save</button>
+                <button id="jf-presence-save" type="button">save</button>
               </div>
               <div id="jf-presence-msg" style="display:none"></div>
             </div>
@@ -546,7 +546,7 @@
                 <div id="art-preview-note" class="preview-note" style="display:none"></div>
               </div>
               <div class="save-row">
-                <button id="art-save" type="button" class="default">save</button>
+                <button id="art-save" type="button">save</button>
               </div>
               <div id="art-msg" style="display:none"></div>
             </div>
@@ -604,7 +604,7 @@
                 <div class="hint">discord uses one field for the cover hover and the third line on listening cards, so they always come as a pair. the third line may repeat your details or sub-line if the template already includes it</div>
               </div>
               <div class="save-row">
-                <button id="jf-listen-save" type="button" class="default">save</button>
+                <button id="jf-listen-save" type="button">save</button>
               </div>
               <div id="jf-listen-msg" style="display:none"></div>
             </div>
@@ -633,7 +633,7 @@
                 <label>plex account</label>
                 <div class="hint">sign in with plex to find your servers automatically, or set the url manually below</div>
                 <div class="save-row">
-                  <button id="plex-signin-start" type="button" class="default">sign in with plex</button>
+                  <button id="plex-signin-start" type="button">sign in with plex</button>
                   {{if .PlexConfigured}}
                   <button id="plex-signout" type="button">sign out</button>
                   {{end}}
@@ -642,7 +642,7 @@
               </div>
               <div id="plex-signin-pending" style="display:none">
                 <div class="save-row">
-                  <button id="plex-signin-open" type="button" class="default">open plex.tv</button>
+                  <button id="plex-signin-open" type="button">open plex.tv</button>
                 </div>
                 <div class="hint" style="text-align:center">a plex tab will open, sign in there and approve this device, this page updates on its own</div>
                 <details id="plex-signin-code-details">
@@ -660,7 +660,7 @@
                   <div class="hint" id="plex-server-uri"></div>
                 </div>
                 <div class="save-row">
-                  <button id="plex-signin-connect" type="button" class="default" disabled>connect</button>
+                  <button id="plex-signin-connect" type="button" disabled>connect</button>
                   <span id="plex-signin-connect-throb" class="throbber" style="display:none" aria-label="working"></span>
                 </div>
                 <div id="plex-signin-connect-msg" style="display:none"></div>
@@ -676,7 +676,7 @@
                 <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
               </div>
               <div class="save-row">
-                <button id="plex-conn-save" type="button" class="default">save</button>
+                <button id="plex-conn-save" type="button">save</button>
               </div>
               <div id="plex-conn-msg" style="display:none"></div>
               <div class="hint save-hint">saving restarts the server</div>
@@ -693,7 +693,7 @@
                 </div>
               </div>
               <div class="save-row">
-                <button id="plex-watch-save" type="button" class="default">save</button>
+                <button id="plex-watch-save" type="button">save</button>
               </div>
               <div id="plex-watch-msg" style="display:none"></div>
             </div>
@@ -709,7 +709,7 @@
                 </div>
               </div>
               <div class="save-row">
-                <button id="plex-listen-save" type="button" class="default">save</button>
+                <button id="plex-listen-save" type="button">save</button>
               </div>
               <div id="plex-listen-msg" style="display:none"></div>
             </div>
