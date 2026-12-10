@@ -311,7 +311,7 @@
   aside.fixes .fix-item p { margin: 0 0 .6rem; text-align: left; }
   /* brief highlight when a fix link jumps to the setting it resolves */
   .field.flash { animation: flash-bg 2s ease-out; }
-  .field.flash input { outline: 2px solid #c7831a; }
+  .field.flash input, .field.flash button { outline: 2px solid #c7831a; }
   @keyframes flash-bg {
     0%, 70% { background: #ffe9a8; }
     100% { background: transparent; }
@@ -753,15 +753,42 @@
     <p class="status-bar-field version">v{{.Version}}</p>
   </div>
 </main>
-<aside class="fixes" id="fixes-aside" {{if not .JellyfinMultiUser}}hidden{{end}}>
+{{/* please fix cards: each shows while its issue applies, computed here so
+     the first paint is already correct and the aside can leave the layout
+     entirely when nothing is left to fix */}}
+{{$fixDiscord := not .Linked}}
+{{$fixServer := and (not .JellyfinURL) (not .PlexConfigured)}}
+{{$fixJFKey := and .JellyfinURL (not .JellyfinConfig)}}
+{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity)}}
+<aside class="fixes" id="fixes-aside" {{if not (or $fixDiscord $fixServer $fixJFKey .JellyfinMultiUser $fixTest)}}hidden{{end}}>
   <div class="window glass active">
     <div class="title-bar">
       <h2 class="title-bar-text">please fix</h2>
     </div>
     <div class="window-body has-space">
+      <div class="fix-item" id="fix-discord" {{if not $fixDiscord}}hidden{{end}}>
+        <p>discord isn't linked yet, the rpc can't post presence until you connect your account.</p>
+        <form method="get" action="/auth/discord">
+          <button type="submit">connect discord</button>
+        </form>
+      </div>
+      <div class="fix-item" id="fix-connect-server" {{if not $fixServer}}hidden{{end}}>
+        <p>no media server is connected yet. the rpc needs jellyfin or plex to have something to show.</p>
+        <div class="save-row">
+          <button type="button" id="fix-connect-jf">set up jellyfin</button>
+          <button type="button" id="fix-connect-plex">sign in with plex</button>
+        </div>
+      </div>
+      <div class="fix-item" id="fix-jf-api-key" {{if not $fixJFKey}}hidden{{end}}>
+        <p>jellyfin has a url but no api key yet. the rpc can't read your sessions without one.</p>
+        <a href="#" id="fix-jf-api-key-link">open the api key setting</a>
+      </div>
       <div class="fix-item" id="fix-jf-users" {{if not .JellyfinMultiUser}}hidden{{end}}>
         <p>your jellyfin server has multiple users listed. pin your jellyfin username so only your sessions show up in the rpc.</p>
         <a href="#" id="fix-jf-users-link">open the username setting</a>
+      </div>
+      <div class="fix-item" id="fix-test-presence" {{if not $fixTest}}hidden{{end}}>
+        <p>everything is set up but nothing is playing. start something on your media server and it should appear in the preview shortly.</p>
       </div>
     </div>
   </div>
@@ -891,7 +918,12 @@
     }
     // the please fix aside: each item shows while its issue applies, and
     // the whole aside leaves the layout once nothing is left to fix, which
-    // lets the main window re-center
+    // lets the main window re-center. these mirror the template conditions
+    // above so polls keep the cards in sync
+    $("fix-discord").hidden = d.linked;
+    $("fix-connect-server").hidden = !(d.jellyfinURL === "" && !d.plexConfigured);
+    $("fix-jf-api-key").hidden = !(d.jellyfinURL !== "" && !d.jellyfinConfigured);
+    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity);
     $("fix-jf-users").hidden = !d.jellyfinMultiUser;
     $("fixes-aside").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
   }
@@ -910,21 +942,34 @@
 
   setInterval(poll, 3000);
 
-  // please fix links: open the settings section the issue lives in, scroll
+  // please fix links: open the settings sections the issue lives in, scroll
   // to the field and flash it so the fix is easy to spot
-  $("fix-jf-users-link").addEventListener("click", (e) => {
-    e.preventDefault();
-    $("jf-details").open = true;
-    $("jf-conn-details").open = true;
-    const input = $("cfg-jellyfin-username");
-    const field = input.closest(".field");
-    input.scrollIntoView({behavior: "smooth", block: "center"});
-    input.focus({preventScroll: true});
+  function flashFix(sectionIds, targetId) {
+    for (const id of sectionIds) $(id).open = true;
+    const el = $(targetId);
+    const field = el.closest(".field");
+    el.scrollIntoView({behavior: "smooth", block: "center"});
+    el.focus({preventScroll: true});
     field.classList.remove("flash");
     void field.offsetWidth; // restart the animation if the link is clicked again
     field.classList.add("flash");
     clearTimeout(field._flashTimer);
     field._flashTimer = setTimeout(() => field.classList.remove("flash"), 2000);
+  }
+  const jfConnSections = ["jf-details", "jf-conn-details"];
+  $("fix-jf-users-link").addEventListener("click", (e) => {
+    e.preventDefault();
+    flashFix(jfConnSections, "cfg-jellyfin-username");
+  });
+  $("fix-jf-api-key-link").addEventListener("click", (e) => {
+    e.preventDefault();
+    flashFix(jfConnSections, "cfg-jellyfin-api-key");
+  });
+  $("fix-connect-jf").addEventListener("click", () => {
+    flashFix(jfConnSections, "cfg-jellyfin-url");
+  });
+  $("fix-connect-plex").addEventListener("click", () => {
+    flashFix(["plex-details", "plex-conn-details"], "plex-signin-start");
   });
 
   const artPrefSel = $("art-pref");
