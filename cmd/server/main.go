@@ -11,8 +11,8 @@ import (
 
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 	"github.com/hawwwwwk/homelabRPC/internal/discord"
-	"github.com/hawwwwwk/homelabRPC/internal/presence"
 	"github.com/hawwwwwk/homelabRPC/internal/plexauth"
+	"github.com/hawwwwwk/homelabRPC/internal/presence"
 	"github.com/hawwwwwk/homelabRPC/internal/settings"
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 	"github.com/hawwwwwk/homelabRPC/internal/tokens"

@@ -2,18 +2,29 @@ package sources
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/hawwwwwk/homelabRPC/internal/artrelay"
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 )
+
+// newTestPlex builds a source with the art relay disabled; tests that exercise
+// relaying build their own with a fake host.
+func newTestPlex(cfg *config.Config) *PlexSource {
+	s := NewPlex(cfg, slog.Default())
+	s.relay = nil
+	return s
+}
 
 // plexXML builds a minimal /status/sessions response for the timing tests.
 func plexXML(viewOffset int64, state string) string {
@@ -105,7 +116,7 @@ func TestPlexPollEpisodeMapping(t *testing.T) {
 		w.Write([]byte(episodeXML))
 	}))
 	defer server.Close()
-	source := NewPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"}, slog.Default())
+	source := newTestPlex(&config.Config{PlexURL: server.URL, PlexToken: "test-token"})
 
 	np, err := source.Poll(t.Context())
 	if err != nil {
@@ -269,7 +280,7 @@ func TestPlexArtworkURLs(t *testing.T) {
 
 	t.Run("direct url with token", func(t *testing.T) {
 		cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token"}
-		source := NewPlex(cfg, slog.Default())
+		source := newTestPlex(cfg)
 		np, err := source.Poll(t.Context())
 		if err != nil {
 			t.Fatal(err)
@@ -279,6 +290,149 @@ func TestPlexArtworkURLs(t *testing.T) {
 			t.Errorf("image URL = %q; want %q", np.ImageURL, want)
 		}
 	})
+}
+
+// TestPlexArtworkRelay covers the lan-only fallback: plex on a private address
+// is unreachable for discord, so its artwork bytes get relayed to a public
+// temp host and that url goes into the presence instead. The relay result is
+// cached, so steady-state polling does not re-upload.
+func TestPlexArtworkRelay(t *testing.T) {
+	var relayUploads int
+	const relayURL = "https://relay.test/f/cover.png"
+	relaySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		relayUploads++
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"success":true,"files":[{"url":"` + relayURL + `"}]}`))
+	}))
+	defer relaySrv.Close()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status/sessions":
+			w.Write([]byte(`<MediaContainer><Video ratingKey="5" type="movie" title="M" thumb="/library/items/5/poster.jpg"><Player state="playing"/></Video></MediaContainer>`))
+		case "/library/items/5/poster.jpg":
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Write([]byte("fake-image-bytes"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token"}
+	source := NewPlex(cfg, slog.Default())
+	source.relay = artrelay.New(relaySrv.URL, slog.Default())
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np.ImageURL != relayURL {
+		t.Errorf("image URL = %q; want the relayed url %q", np.ImageURL, relayURL)
+	}
+
+	// the next poll must be served from the relay cache
+	if np, err = source.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if np.ImageURL != relayURL {
+		t.Errorf("cached image URL = %q; want the relayed url %q", np.ImageURL, relayURL)
+	}
+	if relayUploads != 1 {
+		t.Errorf("relay uploads = %d; want 1", relayUploads)
+	}
+}
+
+// TestPlexArtworkRelayFallback checks that a dead relay leaves the lan url in
+// place rather than dropping the artwork entirely.
+func TestPlexArtworkRelayFallback(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`<MediaContainer><Video ratingKey="5" type="movie" title="M" thumb="/library/items/5/poster.jpg"><Player state="playing"/></Video></MediaContainer>`))
+	}))
+	defer server.Close()
+	relaySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "nope", http.StatusInternalServerError)
+	}))
+	defer relaySrv.Close()
+
+	cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token"}
+	source := NewPlex(cfg, slog.Default())
+	source.relay = artrelay.New(relaySrv.URL, slog.Default())
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := server.URL + "/library/items/5/poster.jpg?X-Plex-Token=test-token"
+	if np.ImageURL != want {
+		t.Errorf("image URL = %q; want the lan fallback %q", np.ImageURL, want)
+	}
+}
+
+func TestIsLanIP(t *testing.T) {
+	cases := []struct {
+		ip   string
+		want bool
+	}{
+		{"127.0.0.1", true},
+		{"10.0.0.5", true},
+		{"172.16.5.5", true},
+		{"192.168.1.50", true},
+		{"169.254.1.1", true},
+		{"100.64.0.1", true}, // tailscale cg-nat
+		{"100.127.255.255", true},
+		{"100.128.0.1", false}, // just past cg-nat
+		{"8.8.8.8", false},
+		{"::1", true},
+		{"fe80::1", true},
+		{"fd00::1", true}, // ula
+		{"2001:4860:4860::8888", false},
+	}
+	for _, c := range cases {
+		ip := net.ParseIP(c.ip)
+		if ip == nil {
+			t.Fatalf("test bug: %q is not an ip", c.ip)
+		}
+		if got := isLanIP(ip); got != c.want {
+			t.Errorf("isLanIP(%q) = %t; want %t", c.ip, got, c.want)
+		}
+	}
+}
+
+func TestPlexHostIsLan(t *testing.T) {
+	cases := []struct {
+		url  string
+		want bool
+	}{
+		{"http://127.0.0.1:32400", true},
+		{"https://10-251-252-145.1c0306501d274de39dd4c2c7ebf959f9.plex.direct:32400", true},
+		{"http://[fd00::1]:32400", true},
+		{"not a url", true}, // unparseable: assume lan, fail soft
+		{"", true},
+	}
+	for _, c := range cases {
+		if got := plexHostIsLan(context.Background(), c.url); got != c.want {
+			t.Errorf("plexHostIsLan(%q) = %t; want %t", c.url, got, c.want)
+		}
+	}
+}
+
+func TestDashedIPv4(t *testing.T) {
+	cases := map[string]bool{
+		"10-251-252-145":                   true,
+		"0-0-0-0":                          true,
+		"255-255-255-255":                  true,
+		"10-251-252":                       false,
+		"10-251-252-145-6":                 false,
+		"10-251-252-999":                   false,
+		"abc-def-ghi-jkl":                  false,
+		"1c0306501d274de39dd4c2c7ebf959f9": false,
+	}
+	for s, want := range cases {
+		if got := dashedIPv4(s); got != want {
+			t.Errorf("dashedIPv4(%q) = %t; want %t", s, got, want)
+		}
+	}
 }
 
 // TestPlexSeriesArtworkPNG walks the padding endpoint's fetch chain: metadata

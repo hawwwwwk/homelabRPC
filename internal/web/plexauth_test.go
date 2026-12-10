@@ -107,7 +107,7 @@ func TestPlexSigninStatusPendingThenAuthorized(t *testing.T) {
 		pinID: 7, pinCode: "ABCD-1234", authToken: "tok",
 		resources: []plexauth.Resource{
 			{Name: "Home", ClientIdentifier: "home-1", Owned: true, AccessToken: "srv",
-				Provides: []string{"server"},
+				Provides:    []string{"server"},
 				Connections: []plexauth.Connection{{URI: "http://10.0.0.5:32400", Local: true}}},
 		},
 	}

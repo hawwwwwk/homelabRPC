@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hawwwwwk/homelabRPC/internal/artrelay"
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 )
 
@@ -70,6 +72,7 @@ type plexMetadataResponse struct {
 type PlexSource struct {
 	cfg    *config.Config
 	client *http.Client
+	relay  *artrelay.Relay // nil disables artwork relaying (tests)
 	log    *slog.Logger
 
 	mu           sync.Mutex
@@ -80,14 +83,19 @@ type PlexSource struct {
 	lastStart    time.Time
 	lastPlayback *NowPlaying
 	artCache     map[string]artEntry // ratingKey -> padded png
+	lanHosts     map[string]bool     // plex url -> verdict, memoized per url
+	fetchFailed  map[string]time.Time
 }
 
 func NewPlex(cfg *config.Config, log *slog.Logger) *PlexSource {
 	return &PlexSource{
-		cfg:      cfg,
-		client:   &http.Client{Timeout: 10 * time.Second},
-		log:      log,
-		artCache: make(map[string]artEntry),
+		cfg:         cfg,
+		client:      &http.Client{Timeout: 10 * time.Second},
+		relay:       artrelay.New("", log),
+		log:         log,
+		artCache:    make(map[string]artEntry),
+		lanHosts:    make(map[string]bool),
+		fetchFailed: make(map[string]time.Time),
 	}
 }
 
@@ -209,7 +217,7 @@ func (s *PlexSource) Poll(ctx context.Context) (*NowPlaying, error) {
 	s.lastPlayback = np
 	s.mu.Unlock()
 
-	np.ImageURL = s.resolveArtwork(sess)
+	np.ImageURL = s.resolveArtwork(ctx, sess)
 	return np, nil
 }
 
@@ -228,10 +236,12 @@ func (s *PlexSource) CurrentPlayback() *NowPlaying {
 // resolveArtwork builds the url discord should fetch for a session's artwork.
 // plex image urls need the auth token, so when PublicArtURL is set the image
 // goes through our own /art/plex endpoint (which fetches it with the token and
-// pads it square); otherwise the token rides along in the query string, which
-// only works when plex is reachable from discord. Episodes show the series
-// poster, everything else its own.
-func (s *PlexSource) resolveArtwork(sess plexSession) string {
+// pads it square). Otherwise the token rides along in the query string, which
+// only works when plex is reachable from discord; a lan-only server gets its
+// artwork bytes relayed to a public temp host instead, falling back to the lan
+// url whenever the relay cannot help. Episodes show the series poster,
+// everything else its own.
+func (s *PlexSource) resolveArtwork(ctx context.Context, sess plexSession) string {
 	id, path := sess.RatingKey, sess.Thumb
 	if sess.Type == "episode" && sess.GrandparentRatingKey != "" {
 		id, path = sess.GrandparentRatingKey, sess.GrandparentThumb
@@ -242,7 +252,127 @@ func (s *PlexSource) resolveArtwork(sess plexSession) string {
 	if path == "" {
 		return ""
 	}
-	return s.cfg.PlexURL + path + "?X-Plex-Token=" + url.QueryEscape(s.cfg.PlexToken)
+	lanURL := s.cfg.PlexURL + path + "?X-Plex-Token=" + url.QueryEscape(s.cfg.PlexToken)
+	if !s.isLanHost(ctx) || s.relay == nil {
+		return lanURL
+	}
+	if u, ok := s.relay.Cached(path); ok {
+		return u
+	}
+	if s.relay.Failed(path) || s.fetchBackoff(path) {
+		return lanURL
+	}
+	relayCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	data, ctype, err := s.getImage(relayCtx, path)
+	if err != nil {
+		s.noteFetchFailed(path)
+		s.log.Warn("plex artwork fetch for relay failed", "error", err)
+		return lanURL
+	}
+	pub, err := s.relay.Publish(relayCtx, path, data, ctype)
+	if err != nil {
+		s.log.Warn("art relay upload failed, using lan url", "error", err)
+		return lanURL
+	}
+	s.log.Info("relayed plex artwork", "item", id)
+	return pub
+}
+
+// isLanHost reports whether the configured plex server is only reachable from
+// the local network, i.e. discord cannot fetch its images directly. plex.direct
+// urls embed the address in their first label; other hosts are resolved once
+// and the verdict memoized per url, since config only changes on restart.
+func (s *PlexSource) isLanHost(ctx context.Context) bool {
+	s.mu.Lock()
+	cached, ok := s.lanHosts[s.cfg.PlexURL]
+	s.mu.Unlock()
+	if ok {
+		return cached
+	}
+	lan := plexHostIsLan(ctx, s.cfg.PlexURL)
+	s.mu.Lock()
+	s.lanHosts[s.cfg.PlexURL] = lan
+	s.mu.Unlock()
+	return lan
+}
+
+func plexHostIsLan(ctx context.Context, rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return true // unparseable: try the relay, it fails soft
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		return isLanIP(ip)
+	}
+	if strings.HasSuffix(host, ".plex.direct") {
+		// direct addresses ride in the first label with dots replaced by dashes
+		if first, _, _ := strings.Cut(host, "."); dashedIPv4(first) {
+			return true
+		}
+	}
+	resolver := &net.Resolver{}
+	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ips, err := resolver.LookupIP(lookupCtx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return true // unresolvable: assume lan, the relay attempt fails soft
+	}
+	for _, ip := range ips {
+		if isLanIP(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// isLanIP covers the address spaces discord's media proxy cannot reach: rfc
+// 1918, loopback, link-local, carrier-grade nat (tailscale & friends) andULA.
+func isLanIP(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+		return true
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		// 100.64.0.0/10
+		return ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127
+	}
+	// fc00::/7
+	return len(ip) == 16 && ip[0]&0xfe == 0xfc
+}
+
+// dashedIPv4 reports whether s is four 0-255 numbers joined by dashes, the
+// shape plex uses for direct addresses.
+func dashedIPv4(s string) bool {
+	parts := strings.Split(s, "-")
+	if len(parts) != 4 {
+		return false
+	}
+	for _, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || len(p) > 3 || n < 0 || n > 255 {
+			return false
+		}
+	}
+	return true
+}
+
+// fetchBackoff reports whether a recent artwork download for path errored, so
+// a missing or broken thumb is not retried on every poll.
+func (s *PlexSource) fetchBackoff(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.fetchFailed[path]
+	return ok && time.Now().Before(until)
+}
+
+func (s *PlexSource) noteFetchFailed(path string) {
+	s.mu.Lock()
+	if len(s.fetchFailed) >= 64 {
+		s.fetchFailed = make(map[string]time.Time, 64)
+	}
+	s.fetchFailed[path] = time.Now().Add(time.Minute)
+	s.mu.Unlock()
 }
 
 // SeriesArtworkPNG returns the artwork for a plex ratingKey padded onto a
