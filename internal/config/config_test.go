@@ -39,6 +39,20 @@ func TestValidateSkipsClientID(t *testing.T) {
 	}
 }
 
+// TestValidateAllowsMissingMediaServer checks that a config without a media
+// server passes validation: the web page still serves and its "please fix"
+// cards walk the user through connecting one. the client secret stays
+// required because the oauth flow cannot run without it.
+func TestValidateAllowsMissingMediaServer(t *testing.T) {
+	c := &Config{DiscordClientSecret: "secret"}
+	if err := c.Validate(); err != nil {
+		t.Errorf("Validate() = %v, want nil without a media server", err)
+	}
+	if err := (&Config{}).Validate(); err == nil {
+		t.Error("Validate() = nil without a client secret, want an error")
+	}
+}
+
 func TestDefaultRedirectURIUsesListenPort(t *testing.T) {
 	for _, tc := range []struct{ addr, want string }{
 		{":8097", "http://localhost:8097/auth/discord/callback"},

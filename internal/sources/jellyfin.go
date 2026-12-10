@@ -62,6 +62,8 @@ type Source struct {
 	imgCache       map[string]string   // series id -> resolved "type|tag" key
 	artCache       map[string]artEntry // "series id|tag" -> padded png
 	artistImgCache map[string]bool     // artist id -> has a primary image
+	usersCache     []string            // display names from the last /Users fetch
+	usersUntil     time.Time           // when the cached user list expires
 }
 
 // artPreferences maps a user-facing artwork preference to the jellyfin image
@@ -172,6 +174,10 @@ type artistRef struct {
 type itemImage struct {
 	ImageType string `json:"ImageType"`
 	ImageTag  string `json:"ImageTag"`
+}
+
+type userInfo struct {
+	Name string `json:"Name"`
 }
 
 type session struct {
@@ -323,6 +329,71 @@ func (s *Source) CurrentPlayback(ctx context.Context) *NowPlaying {
 	np := current.NowPlaying
 	np.ImageURL = s.resolveArtwork(ctx, current.item)
 	return &np
+}
+
+// usersCacheTTL is how long a /Users result stays cached. the web status
+// page polls every few seconds and the user list changes rarely, so hitting
+// jellyfin on every poll would be pointless load.
+const usersCacheTTL = 10 * time.Minute
+
+// usersRetryDelay is how long a failed /Users fetch stays cached before the
+// next attempt, so an unreachable server doesn't stall every status poll.
+const usersRetryDelay = 30 * time.Second
+
+// Users returns the display names of the users configured on the jellyfin
+// server. Successes are cached for usersCacheTTL, failures briefly, so the
+// status page can call it on every poll without loading jellyfin.
+func (s *Source) Users(ctx context.Context) ([]string, error) {
+	s.mu.Lock()
+	cached, until := s.usersCache, s.usersUntil
+	s.mu.Unlock()
+	if time.Now().Before(until) {
+		return cached, nil
+	}
+
+	names, err := s.fetchUsers(ctx)
+	if err != nil {
+		s.mu.Lock()
+		s.usersCache = nil
+		s.usersUntil = time.Now().Add(usersRetryDelay)
+		s.mu.Unlock()
+		return nil, err
+	}
+	s.mu.Lock()
+	s.usersCache = names
+	s.usersUntil = time.Now().Add(usersCacheTTL)
+	s.mu.Unlock()
+	return names, nil
+}
+
+func (s *Source) fetchUsers(ctx context.Context) ([]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.JellyfinURL+"/Users", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", `MediaBrowser Token="`+s.cfg.JellyfinAPIKey+`"`)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		return nil, fmt.Errorf("jellyfin /users: %s: %s", resp.Status, body)
+	}
+
+	var users []userInfo
+	if err := json.NewDecoder(resp.Body).Decode(&users); err != nil {
+		return nil, fmt.Errorf("jellyfin decode: %w", err)
+	}
+	names := make([]string, 0, len(users))
+	for _, u := range users {
+		if u.Name != "" {
+			names = append(names, u.Name)
+		}
+	}
+	return names, nil
 }
 
 // resolveArtwork picks the artwork url for an item. Episodes use the series

@@ -94,26 +94,30 @@ func (s *Server) Handler() http.Handler {
 }
 
 type viewData struct {
-	Linked         bool             `json:"linked"`
-	UserName       string           `json:"userName"`
-	UserAvatar     string           `json:"userAvatar"`
-	GatewayUp      bool             `json:"gatewayUp"`
-	LastError      string           `json:"lastError"`
-	JellyfinOK     bool             `json:"jellyfinOK"`
-	JellyfinURL    string           `json:"jellyfinURL"`
-	JellyfinConfig bool             `json:"jellyfinConfigured"`
-	PlexOK         bool             `json:"plexOK"`
-	PlexURL        string           `json:"plexURL"`
-	PlexConfigured bool             `json:"plexConfigured"`
-	ArtPreference  string           `json:"artPreference"`
-	ActivityName   string           `json:"activityName"`
-	ActivityLine   string           `json:"activityLine"`
-	ActivityImage  string           `json:"activityImage"`
-	Activity       *activityPreview `json:"activity"`
-	Version        string           `json:"version"`
-	GwState        string           `json:"gwState"`
-	JfState        string           `json:"jfState"`
-	PlexState      string           `json:"plexState"`
+	Linked         bool   `json:"linked"`
+	UserName       string `json:"userName"`
+	UserAvatar     string `json:"userAvatar"`
+	GatewayUp      bool   `json:"gatewayUp"`
+	LastError      string `json:"lastError"`
+	JellyfinOK     bool   `json:"jellyfinOK"`
+	JellyfinURL    string `json:"jellyfinURL"`
+	JellyfinConfig bool   `json:"jellyfinConfigured"`
+	// JellyfinMultiUser feeds the "please fix" aside: the jellyfin server
+	// lists more than one user and no username is pinned yet, so the rpc may
+	// pick up someone else's playback.
+	JellyfinMultiUser bool             `json:"jellyfinMultiUser"`
+	PlexOK            bool             `json:"plexOK"`
+	PlexURL           string           `json:"plexURL"`
+	PlexConfigured    bool             `json:"plexConfigured"`
+	ArtPreference     string           `json:"artPreference"`
+	ActivityName      string           `json:"activityName"`
+	ActivityLine      string           `json:"activityLine"`
+	ActivityImage     string           `json:"activityImage"`
+	Activity          *activityPreview `json:"activity"`
+	Version           string           `json:"version"`
+	GwState           string           `json:"gwState"`
+	JfState           string           `json:"jfState"`
+	PlexState         string           `json:"plexState"`
 }
 
 type activityPreview struct {
@@ -169,6 +173,15 @@ func (s *Server) statusData(ctx context.Context) viewData {
 		ArtPreference:  s.jelly.ArtPreference(),
 		ActivityName:   name,
 		Version:        config.Version,
+	}
+	// the "please fix" aside: flag the jellyfin multi-user issue when the
+	// server lists more than one user and no username is pinned yet, since
+	// pinning the username resolves it. healthy is checked first so an
+	// unreachable server doesn't stall this call
+	if d.JellyfinConfig && s.jelly.Healthy() && s.cfg.JellyfinUsername == "" {
+		if names, err := s.jelly.Users(ctx); err == nil && len(names) > 1 {
+			d.JellyfinMultiUser = true
+		}
 	}
 	if user, ok := s.oauth.User(); ok {
 		d.Linked = true

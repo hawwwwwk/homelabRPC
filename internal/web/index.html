@@ -11,10 +11,30 @@
     margin: 0;
     padding: clamp(1rem, 5vw, 3rem) 1rem;
   }
-  main {
-    max-width: 560px;
+  /* two-column layout: the main window plus the please-fix aside on the
+     right, stacking below it on narrow screens. main does not grow, so
+     justify-content centers it whether the aside sits beside it or is
+     hidden and out of the layout */
+  .page {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1.25rem;
+    max-width: 840px;
     margin: 0 auto;
+  }
+  main {
+    flex: 0 1 560px;
+    min-width: 0;
     overflow-wrap: anywhere;
+  }
+  aside.fixes { flex: 0 0 240px; }
+  @media (max-width: 860px) {
+    /* column mode: the cross axis is horizontal, so stretch would fight
+       the max-widths; center the items and let them size themselves */
+    .page { flex-direction: column; align-items: center; }
+    main { flex-basis: auto; width: 100%; max-width: 560px; }
+    aside.fixes { flex-basis: auto; width: 100%; max-width: 560px; }
   }
   .title-bar-text {
     margin: 0;
@@ -286,9 +306,22 @@
     user-select: all;
   }
   .field select { width: 100%; box-sizing: border-box; }
+  /* please fix aside: one block per known issue, text hugs the left */
+  aside.fixes .fix-item { text-align: left; }
+  aside.fixes .fix-item p { margin: 0 0 .6rem; text-align: left; }
+  /* the main window centers its save row, the aside keeps everything left */
+  aside.fixes .save-row { text-align: left; }
+  /* brief highlight when a fix link jumps to the setting it resolves */
+  .field.flash { animation: flash-bg 2s ease-out; }
+  .field.flash input, .field.flash button { outline: 2px solid #c7831a; }
+  @keyframes flash-bg {
+    0%, 70% { background: #ffe9a8; }
+    100% { background: transparent; }
+  }
 </style>
 </head>
 <body>
+<div class="page">
 <main class="window glass active">
   <div class="title-bar">
     <h1 class="title-bar-text">homelabRPC</h1>
@@ -304,7 +337,7 @@
         </form>
         {{else}}
         <form method="get" action="/auth/discord">
-          <button type="submit" class="default">connect discord</button>
+          <button type="submit">connect discord</button>
         </form>
         {{end}}
       </div>
@@ -370,7 +403,7 @@
             <div class="hint">drag to reorder. priority breaks ties</div>
           </div>
           <div class="save-row">
-            <button id="prio-save" type="button" class="default">save priority</button>
+            <button id="prio-save" type="button">save priority</button>
           </div>
           <div id="prio-msg" style="display:none"></div>
           <div class="field">
@@ -415,7 +448,7 @@
             </div>
           </details>
           <div class="save-row">
-            <button id="general-save" type="button" class="default">save</button>
+            <button id="general-save" type="button">save</button>
           </div>
           <div id="general-msg" style="display:none"></div>
           <div class="hint save-hint">saving restarts the server, empty fields keep their current value</div>
@@ -450,7 +483,7 @@
                 <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
               </div>
               <div class="save-row">
-                <button id="jf-conn-save" type="button" class="default">save</button>
+                <button id="jf-conn-save" type="button">save</button>
               </div>
               <div id="jf-conn-msg" style="display:none"></div>
               <div class="hint save-hint">saving restarts the server, blank api key keeps the current one</div>
@@ -486,7 +519,7 @@
                 <div class="hint">small badge on the corner of the cover art, jellyfin items only for now</div>
               </div>
               <div class="save-row">
-                <button id="jf-presence-save" type="button" class="default">save</button>
+                <button id="jf-presence-save" type="button">save</button>
               </div>
               <div id="jf-presence-msg" style="display:none"></div>
             </div>
@@ -546,7 +579,7 @@
                 <div id="art-preview-note" class="preview-note" style="display:none"></div>
               </div>
               <div class="save-row">
-                <button id="art-save" type="button" class="default">save</button>
+                <button id="art-save" type="button">save</button>
               </div>
               <div id="art-msg" style="display:none"></div>
             </div>
@@ -604,7 +637,7 @@
                 <div class="hint">discord uses one field for the cover hover and the third line on listening cards, so they always come as a pair. the third line may repeat your details or sub-line if the template already includes it</div>
               </div>
               <div class="save-row">
-                <button id="jf-listen-save" type="button" class="default">save</button>
+                <button id="jf-listen-save" type="button">save</button>
               </div>
               <div id="jf-listen-msg" style="display:none"></div>
             </div>
@@ -633,7 +666,7 @@
                 <label>plex account</label>
                 <div class="hint">sign in with plex to find your servers automatically, or set the url manually below</div>
                 <div class="save-row">
-                  <button id="plex-signin-start" type="button" class="default">sign in with plex</button>
+                  <button id="plex-signin-start" type="button">sign in with plex</button>
                   {{if .PlexConfigured}}
                   <button id="plex-signout" type="button">sign out</button>
                   {{end}}
@@ -642,7 +675,7 @@
               </div>
               <div id="plex-signin-pending" style="display:none">
                 <div class="save-row">
-                  <button id="plex-signin-open" type="button" class="default">open plex.tv</button>
+                  <button id="plex-signin-open" type="button">open plex.tv</button>
                 </div>
                 <div class="hint" style="text-align:center">a plex tab will open, sign in there and approve this device, this page updates on its own</div>
                 <details id="plex-signin-code-details">
@@ -660,7 +693,7 @@
                   <div class="hint" id="plex-server-uri"></div>
                 </div>
                 <div class="save-row">
-                  <button id="plex-signin-connect" type="button" class="default" disabled>connect</button>
+                  <button id="plex-signin-connect" type="button" disabled>connect</button>
                   <span id="plex-signin-connect-throb" class="throbber" style="display:none" aria-label="working"></span>
                 </div>
                 <div id="plex-signin-connect-msg" style="display:none"></div>
@@ -676,7 +709,7 @@
                 <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
               </div>
               <div class="save-row">
-                <button id="plex-conn-save" type="button" class="default">save</button>
+                <button id="plex-conn-save" type="button">save</button>
               </div>
               <div id="plex-conn-msg" style="display:none"></div>
               <div class="hint save-hint">saving restarts the server</div>
@@ -693,7 +726,7 @@
                 </div>
               </div>
               <div class="save-row">
-                <button id="plex-watch-save" type="button" class="default">save</button>
+                <button id="plex-watch-save" type="button">save</button>
               </div>
               <div id="plex-watch-msg" style="display:none"></div>
             </div>
@@ -709,7 +742,7 @@
                 </div>
               </div>
               <div class="save-row">
-                <button id="plex-listen-save" type="button" class="default">save</button>
+                <button id="plex-listen-save" type="button">save</button>
               </div>
               <div id="plex-listen-msg" style="display:none"></div>
             </div>
@@ -722,6 +755,47 @@
     <p class="status-bar-field version">v{{.Version}}</p>
   </div>
 </main>
+{{/* please fix cards: each shows while its issue applies, computed here so
+     the first paint is already correct and the aside can leave the layout
+     entirely when nothing is left to fix */}}
+{{$fixDiscord := not .Linked}}
+{{$fixServer := and (not .JellyfinURL) (not .PlexConfigured)}}
+{{$fixJFKey := and .JellyfinURL (not .JellyfinConfig)}}
+{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity)}}
+<aside class="fixes" id="fixes-aside" {{if not (or $fixDiscord $fixServer $fixJFKey .JellyfinMultiUser $fixTest)}}hidden{{end}}>
+  <div class="window glass active">
+    <div class="title-bar">
+      <h2 class="title-bar-text">please fix</h2>
+    </div>
+    <div class="window-body has-space">
+      <div class="fix-item" id="fix-discord" {{if not $fixDiscord}}hidden{{end}}>
+        <p>discord isn't linked yet, the rpc can't post presence until you connect your account.</p>
+        <form method="get" action="/auth/discord">
+          <button type="submit">connect discord</button>
+        </form>
+      </div>
+      <div class="fix-item" id="fix-connect-server" {{if not $fixServer}}hidden{{end}}>
+        <p>no media server is connected yet. the rpc needs jellyfin or plex to have something to show.</p>
+        <div class="save-row">
+          <button type="button" id="fix-connect-jf">set up jellyfin</button>
+          <button type="button" id="fix-connect-plex">sign in with plex</button>
+        </div>
+      </div>
+      <div class="fix-item" id="fix-jf-api-key" {{if not $fixJFKey}}hidden{{end}}>
+        <p>jellyfin has a url but no api key yet. the rpc can't read your sessions without one.</p>
+        <a href="#" id="fix-jf-api-key-link">open the api key setting</a>
+      </div>
+      <div class="fix-item" id="fix-jf-users" {{if not .JellyfinMultiUser}}hidden{{end}}>
+        <p>your jellyfin server has multiple users listed. pin your jellyfin username so only your sessions show up in the rpc.</p>
+        <a href="#" id="fix-jf-users-link">open the username setting</a>
+      </div>
+      <div class="fix-item" id="fix-test-presence" {{if not $fixTest}}hidden{{end}}>
+        <p>everything is set up but nothing is playing. start something on your media server and it should appear in the preview shortly.</p>
+      </div>
+    </div>
+  </div>
+</aside>
+</div>
 <script>
   const $ = (id) => document.getElementById(id);
   let lastLinked = {{if .Linked}}true{{else}}false{{end}};
@@ -844,6 +918,16 @@
       setDot(plexDot, d.plexState);
       setText($("plex-text"), plexText[d.plexState] || d.plexState);
     }
+    // the please fix aside: each item shows while its issue applies, and
+    // the whole aside leaves the layout once nothing is left to fix, which
+    // lets the main window re-center. these mirror the template conditions
+    // above so polls keep the cards in sync
+    $("fix-discord").hidden = d.linked;
+    $("fix-connect-server").hidden = !(d.jellyfinURL === "" && !d.plexConfigured);
+    $("fix-jf-api-key").hidden = !(d.jellyfinURL !== "" && !d.jellyfinConfigured);
+    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity);
+    $("fix-jf-users").hidden = !d.jellyfinMultiUser;
+    $("fixes-aside").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
   }
 
   let settingsRevision = 0;
@@ -859,6 +943,36 @@
   }
 
   setInterval(poll, 3000);
+
+  // please fix links: open the settings sections the issue lives in, scroll
+  // to the field and flash it so the fix is easy to spot
+  function flashFix(sectionIds, targetId) {
+    for (const id of sectionIds) $(id).open = true;
+    const el = $(targetId);
+    const field = el.closest(".field");
+    el.scrollIntoView({behavior: "smooth", block: "center"});
+    el.focus({preventScroll: true});
+    field.classList.remove("flash");
+    void field.offsetWidth; // restart the animation if the link is clicked again
+    field.classList.add("flash");
+    clearTimeout(field._flashTimer);
+    field._flashTimer = setTimeout(() => field.classList.remove("flash"), 2000);
+  }
+  const jfConnSections = ["jf-details", "jf-conn-details"];
+  $("fix-jf-users-link").addEventListener("click", (e) => {
+    e.preventDefault();
+    flashFix(jfConnSections, "cfg-jellyfin-username");
+  });
+  $("fix-jf-api-key-link").addEventListener("click", (e) => {
+    e.preventDefault();
+    flashFix(jfConnSections, "cfg-jellyfin-api-key");
+  });
+  $("fix-connect-jf").addEventListener("click", () => {
+    flashFix(jfConnSections, "cfg-jellyfin-url");
+  });
+  $("fix-connect-plex").addEventListener("click", () => {
+    flashFix(["plex-details", "plex-conn-details"], "plex-signin-start");
+  });
 
   const artPrefSel = $("art-pref");
   const artPreviewImg = $("art-preview-img");

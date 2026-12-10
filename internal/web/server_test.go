@@ -985,3 +985,203 @@ func TestHandleConfigGetServesPlaybackPriority(t *testing.T) {
 		t.Errorf("defaults.playbackPriority = %v, want the shipped default", v.Defaults.PlaybackPriority)
 	}
 }
+
+// TestStatusJellyfinMultiUser checks the flag behind the "please fix" aside:
+// it is set when the jellyfin server lists more than one user and no username
+// is pinned, and stays clear once a username is pinned or the server has a
+// single user.
+func TestStatusJellyfinMultiUser(t *testing.T) {
+	statusFor := func(t *testing.T, cfg *config.Config, usersJSON string) (viewData, int) {
+		t.Helper()
+		var userCalls int
+		jf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/sessions":
+				w.Write([]byte("[]"))
+			case "/Users":
+				userCalls++
+				w.Write([]byte(usersJSON))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(jf.Close)
+		cfg.JellyfinURL = jf.URL
+		cfg.JellyfinAPIKey = "key"
+		prefs, err := settings.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := tokens.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		log := slog.Default()
+		oauth := discord.NewOAuth(cfg, store, log)
+		gw := discord.NewGateway(oauth, "client-id", false, log)
+		jelly := sources.NewJellyfin(cfg, log)
+		// one poll marks jellyfin healthy, which the flag depends on
+		if _, err := jelly.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		srv := New(cfg, oauth, gw, jelly, sources.NewPlex(cfg, log), prefs, log)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/status", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var d viewData
+		if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d, userCalls
+	}
+
+	// two users listed, none pinned: the fix item shows
+	d, calls := statusFor(t, &config.Config{}, `[{"Name":"ethan"},{"Name":"mom"}]`)
+	if !d.JellyfinMultiUser {
+		t.Error("jellyfinMultiUser = false, want true when two users are listed")
+	}
+	if calls != 1 {
+		t.Errorf("user fetches = %d, want 1", calls)
+	}
+
+	// pinning a username resolves the issue even with two users still
+	// listed, and the user list is not fetched at all
+	d, calls = statusFor(t, &config.Config{JellyfinUsername: "ethan"}, `[{"Name":"ethan"},{"Name":"mom"}]`)
+	if d.JellyfinMultiUser {
+		t.Error("jellyfinMultiUser = true after pinning a username, want false")
+	}
+	if calls != 0 {
+		t.Errorf("user fetches = %d, want 0 when a username is pinned", calls)
+	}
+
+	// a single-user server never triggers it
+	d, _ = statusFor(t, &config.Config{}, `[{"Name":"ethan"}]`)
+	if d.JellyfinMultiUser {
+		t.Error("jellyfinMultiUser = true for a single-user server, want false")
+	}
+}
+
+// TestIndexFixCards checks which "please fix" cards the index page renders
+// for different setup states. The cards are computed inside the template, so
+// this also catches template errors on the first render.
+func TestIndexFixCards(t *testing.T) {
+	// renderFor builds a server for cfg, optionally with a linked discord
+	// account and a jellyfin poll, and returns the rendered index page
+	renderFor := func(t *testing.T, cfg *config.Config, linked, poll bool) string {
+		t.Helper()
+		prefs, err := settings.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := tokens.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if linked {
+			err = store.Set(&tokens.StoredToken{
+				AccessToken: "tok",
+				User:        tokens.User{ID: "1234", Username: "ethxn", GlobalName: "ethxn"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		log := slog.Default()
+		oauth := discord.NewOAuth(cfg, store, log)
+		gw := discord.NewGateway(oauth, "client-id", false, log)
+		jelly := sources.NewJellyfin(cfg, log)
+		if poll {
+			if _, err := jelly.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		srv := New(cfg, oauth, gw, jelly, sources.NewPlex(cfg, log), prefs, log)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		return rec.Body.String()
+	}
+
+	// hidden reports whether the element with the given id was rendered with
+	// the hidden attribute
+	hidden := func(body, id string) bool {
+		return strings.Contains(body, `id="`+id+`" hidden`)
+	}
+
+	// fresh install: nothing linked and nothing configured, so only the
+	// link and server cards show
+	body := renderFor(t, &config.Config{}, false, false)
+	if hidden(body, "fix-discord") || hidden(body, "fix-connect-server") {
+		t.Error("fresh install should show the discord and server cards")
+	}
+	if !hidden(body, "fix-jf-api-key") || !hidden(body, "fix-test-presence") || !hidden(body, "fix-jf-users") {
+		t.Error("fresh install should hide the api key, test and users cards")
+	}
+	if hidden(body, "fixes-aside") {
+		t.Error("fresh install should show the aside")
+	}
+
+	// linked but still no server: the discord card clears and the aside
+	// stays for the server card
+	body = renderFor(t, &config.Config{}, true, false)
+	if !hidden(body, "fix-discord") {
+		t.Error("linking should hide the discord card")
+	}
+	if hidden(body, "fix-connect-server") || hidden(body, "fixes-aside") {
+		t.Error("linked with no server should keep the server card and the aside")
+	}
+	if !hidden(body, "fix-test-presence") {
+		t.Error("the test card needs a configured server, want it hidden")
+	}
+
+	// jellyfin url without an api key: the api key card takes over from the
+	// server card
+	cfg := &config.Config{JellyfinURL: "http://jellyfin.invalid", JellyfinUsername: "ethxn"}
+	body = renderFor(t, cfg, true, false)
+	if !hidden(body, "fix-connect-server") {
+		t.Error("a configured url should hide the server card")
+	}
+	if hidden(body, "fix-jf-api-key") {
+		t.Error("a url without an api key should show the api key card")
+	}
+	if !hidden(body, "fix-test-presence") {
+		t.Error("an api key is required before the test card shows")
+	}
+
+	// fully set up and linked with nothing playing: the test card is the
+	// only one left
+	cfg.JellyfinAPIKey = "key"
+	body = renderFor(t, cfg, true, false)
+	if !hidden(body, "fix-jf-api-key") {
+		t.Error("a set api key should hide the api key card")
+	}
+	if hidden(body, "fix-test-presence") {
+		t.Error("a linked setup with nothing playing should show the test card")
+	}
+
+	// everything resolved: something is playing, so no cards are left and
+	// the aside leaves the layout
+	playing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions":
+			_, _ = w.Write([]byte(`[{
+				"Id":"player","UserName":"ethxn","PlayState":{"IsPaused":false},"NowPlayingItem":{
+					"Id":"track","Type":"Audio","Name":"Track","Album":"Album",
+					"Artists":["Artist"],"ArtistItems":[{"Id":"artist"}]
+				}
+			}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(playing.Close)
+	cfg.JellyfinURL = playing.URL
+	body = renderFor(t, cfg, true, true)
+	if !hidden(body, "fix-test-presence") || !hidden(body, "fixes-aside") {
+		t.Error("playing activity should clear the test card and the aside")
+	}
+}

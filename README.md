@@ -18,6 +18,10 @@ actively playing wins the presence.
   (general settings in the web ui) picks the winner: actively playing beats
   paused, priority breaks ties between jellyfin watching, jellyfin listening,
   plex watching and plex listening
+- A small "please fix" panel beside the page flags first-run issues with a
+  jump to the setting that resolves them: linking discord, connecting a media
+  server, adding your jellyfin api key, pinning your username when the server
+  lists several users, and a nudge to play something once everything is set up
 - You log in once through Discord's OAuth (a link button on a tiny web page)
 - The app then connects to Discord's gateway as you and pushes a presence update
 - Tokens are stored on a docker volume, so a restart doesn't need a re-login
