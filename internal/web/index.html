@@ -244,6 +244,8 @@
   #plex-server-list { text-align: left; margin: .25rem 0; }
   #plex-server-list .server-row { display: flex; align-items: center; gap: .4rem; margin: .2rem 0; }
   #plex-server-list .server-row input[type="checkbox"] { position: absolute; width: 0; }
+  /* same 1px checkmark nudge the toggle rows use */
+  #plex-server-list .server-row input[type="checkbox"]:checked + label::after { top: -1px; }
   /* plex sign in: the pairing code is large monospace so it is easy to read
      out or type into plex.tv */
   .plex-code {
@@ -561,7 +563,6 @@
                 <div class="hint" id="plex-signin-user"></div>
                 <div class="field">
                   <label>servers</label>
-                  <div class="hint">pick every server to read from, whatever is playing wins</div>
                   <div id="plex-server-list"></div>
                   <div class="hint" id="plex-server-uri"></div>
                 </div>
@@ -1030,20 +1031,25 @@
     plexUI.user.textContent = u ? "signed in as " + u : "";
     plexUI.serverList.replaceChildren();
     plexServersById = {};
-    for (const svc of (v.servers || [])) {
+    (v.servers || []).forEach((svc, i) => {
       plexServersById[svc.id] = svc;
       const row = document.createElement("div");
       row.className = "server-row";
       const cb = document.createElement("input");
       cb.type = "checkbox";
+      cb.id = "plex-srv-" + i;
       cb.value = svc.id;
       cb.checked = !!svc.selected;
       cb.addEventListener("change", plexUpdateServerUri);
+      // empty label: 7.css paints the box and checkmark on it, the name sits
+      // beside it. the for attribute is what makes the click actually toggle
       const label = document.createElement("label");
-      label.textContent = svc.name + (svc.owned ? "" : " (shared)");
-      row.append(cb, label);
+      label.htmlFor = cb.id;
+      const name = document.createElement("span");
+      name.textContent = svc.name + (svc.owned ? "" : " (shared)");
+      row.append(cb, label, name);
       plexUI.serverList.append(row);
-    }
+    });
     plexUI.connect.disabled = (v.servers || []).length === 0;
     plexUpdateServerUri();
   }
