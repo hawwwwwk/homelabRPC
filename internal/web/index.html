@@ -11,10 +11,27 @@
     margin: 0;
     padding: clamp(1rem, 5vw, 3rem) 1rem;
   }
-  main {
-    max-width: 560px;
+  /* two-column layout: the main window plus the please-fix aside on the
+     right, stacking below it on narrow screens */
+  .page {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1.25rem;
+    max-width: 840px;
     margin: 0 auto;
+  }
+  main {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 560px;
     overflow-wrap: anywhere;
+  }
+  aside.fixes { flex: 0 0 240px; }
+  @media (max-width: 860px) {
+    .page { flex-direction: column; }
+    main { max-width: none; }
+    aside.fixes { flex-basis: auto; }
   }
   .title-bar-text {
     margin: 0;
@@ -286,9 +303,20 @@
     user-select: all;
   }
   .field select { width: 100%; box-sizing: border-box; }
+  /* please fix aside: one block per known issue, text hugs the left */
+  aside.fixes .fix-item { text-align: left; }
+  aside.fixes .fix-item p { margin: 0 0 .6rem; text-align: left; }
+  /* brief highlight when a fix link jumps to the setting it resolves */
+  .field.flash { animation: flash-bg 2s ease-out; }
+  .field.flash input { outline: 2px solid #c7831a; }
+  @keyframes flash-bg {
+    0%, 70% { background: #ffe9a8; }
+    100% { background: transparent; }
+  }
 </style>
 </head>
 <body>
+<div class="page">
 <main class="window glass active">
   <div class="title-bar">
     <h1 class="title-bar-text">homelabRPC</h1>
@@ -722,6 +750,20 @@
     <p class="status-bar-field version">v{{.Version}}</p>
   </div>
 </main>
+<aside class="fixes">
+  <div class="window glass active" id="fixes-window" {{if not .JellyfinMultiUser}}hidden{{end}}>
+    <div class="title-bar">
+      <h2 class="title-bar-text">please fix</h2>
+    </div>
+    <div class="window-body has-space">
+      <div class="fix-item" id="fix-jf-users" {{if not .JellyfinMultiUser}}hidden{{end}}>
+        <p>your jellyfin server has multiple users listed. pin your jellyfin username so only your sessions show up in the rpc.</p>
+        <a href="#" id="fix-jf-users-link">open the username setting</a>
+      </div>
+    </div>
+  </div>
+</aside>
+</div>
 <script>
   const $ = (id) => document.getElementById(id);
   let lastLinked = {{if .Linked}}true{{else}}false{{end}};
@@ -844,6 +886,10 @@
       setDot(plexDot, d.plexState);
       setText($("plex-text"), plexText[d.plexState] || d.plexState);
     }
+    // the please fix aside: each item shows while its issue applies, and
+    // the window hides itself once nothing is left to fix
+    $("fix-jf-users").hidden = !d.jellyfinMultiUser;
+    $("fixes-window").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
   }
 
   let settingsRevision = 0;
@@ -859,6 +905,23 @@
   }
 
   setInterval(poll, 3000);
+
+  // please fix links: open the settings section the issue lives in, scroll
+  // to the field and flash it so the fix is easy to spot
+  $("fix-jf-users-link").addEventListener("click", (e) => {
+    e.preventDefault();
+    $("jf-details").open = true;
+    $("jf-conn-details").open = true;
+    const input = $("cfg-jellyfin-username");
+    const field = input.closest(".field");
+    input.scrollIntoView({behavior: "smooth", block: "center"});
+    input.focus({preventScroll: true});
+    field.classList.remove("flash");
+    void field.offsetWidth; // restart the animation if the link is clicked again
+    field.classList.add("flash");
+    clearTimeout(field._flashTimer);
+    field._flashTimer = setTimeout(() => field.classList.remove("flash"), 2000);
+  });
 
   const artPrefSel = $("art-pref");
   const artPreviewImg = $("art-preview-img");

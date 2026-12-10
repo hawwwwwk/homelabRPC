@@ -985,3 +985,76 @@ func TestHandleConfigGetServesPlaybackPriority(t *testing.T) {
 		t.Errorf("defaults.playbackPriority = %v, want the shipped default", v.Defaults.PlaybackPriority)
 	}
 }
+
+// TestStatusJellyfinMultiUser checks the flag behind the "please fix" aside:
+// it is set whenever the jellyfin server lists more than one user, and stays
+// clear for single-user servers.
+func TestStatusJellyfinMultiUser(t *testing.T) {
+	statusFor := func(t *testing.T, cfg *config.Config, usersJSON string) (viewData, int) {
+		t.Helper()
+		var userCalls int
+		jf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/sessions":
+				w.Write([]byte("[]"))
+			case "/Users":
+				userCalls++
+				w.Write([]byte(usersJSON))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		t.Cleanup(jf.Close)
+		cfg.JellyfinURL = jf.URL
+		cfg.JellyfinAPIKey = "key"
+		prefs, err := settings.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := tokens.New(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		log := slog.Default()
+		oauth := discord.NewOAuth(cfg, store, log)
+		gw := discord.NewGateway(oauth, "client-id", false, log)
+		jelly := sources.NewJellyfin(cfg, log)
+		// one poll marks jellyfin healthy, which the flag depends on
+		if _, err := jelly.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		srv := New(cfg, oauth, gw, jelly, sources.NewPlex(cfg, log), prefs, log)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/status", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.Code)
+		}
+		var d viewData
+		if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d, userCalls
+	}
+
+	// two users listed, none pinned: the fix item shows
+	d, calls := statusFor(t, &config.Config{}, `[{"Name":"ethan"},{"Name":"mom"}]`)
+	if !d.JellyfinMultiUser {
+		t.Error("jellyfinMultiUser = false, want true when two users are listed")
+	}
+	if calls != 1 {
+		t.Errorf("user fetches = %d, want 1", calls)
+	}
+
+	// pinning a username doesn't hide the item: the issue shows while the
+	// server lists more than one user
+	d, _ = statusFor(t, &config.Config{JellyfinUsername: "ethan"}, `[{"Name":"ethan"},{"Name":"mom"}]`)
+	if !d.JellyfinMultiUser {
+		t.Error("jellyfinMultiUser = false with a pinned username and two users, want true")
+	}
+
+	// a single-user server never triggers it
+	d, _ = statusFor(t, &config.Config{}, `[{"Name":"ethan"}]`)
+	if d.JellyfinMultiUser {
+		t.Error("jellyfinMultiUser = true for a single-user server, want false")
+	}
+}

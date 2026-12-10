@@ -464,3 +464,58 @@ func TestSelectByPriority(t *testing.T) {
 		t.Errorf("plex music vs plex watch = %+v, want watch to rank higher", got)
 	}
 }
+
+// TestUsersListsAndCaches checks the /Users lookup: names decode, entries
+// without a name are dropped, and the result is cached so repeated status
+// polls don't re-fetch.
+func TestUsersListsAndCaches(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/Users" {
+			http.NotFound(w, r)
+			return
+		}
+		calls++
+		w.Write([]byte(`[{"Name":"ethan"},{"Name":"mom"},{"Id":"x"}]`))
+	}))
+	defer server.Close()
+	cfg := &config.Config{JellyfinURL: server.URL, JellyfinAPIKey: "key"}
+	src := NewJellyfin(cfg, slog.Default())
+
+	names, err := src.Users(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) != 2 || names[0] != "ethan" || names[1] != "mom" {
+		t.Fatalf("users = %v, want [ethan mom]", names)
+	}
+	if _, err := src.Users(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Errorf("server calls = %d, want 1 (cached)", calls)
+	}
+}
+
+// TestUsersFailureCachesBriefly checks a failed /Users fetch is cached
+// briefly, so an unreachable server doesn't stall every status poll.
+func TestUsersFailureCachesBriefly(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.Error(w, "nope", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	cfg := &config.Config{JellyfinURL: server.URL, JellyfinAPIKey: "key"}
+	src := NewJellyfin(cfg, slog.Default())
+
+	if _, err := src.Users(t.Context()); err == nil {
+		t.Fatal("want an error from the failing server")
+	}
+	if _, err := src.Users(t.Context()); err != nil {
+		t.Fatalf("cached failure should not re-fetch: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("server calls = %d, want 1 (failure cached)", calls)
+	}
+}
