@@ -240,6 +240,19 @@
   /* 7.css parks the checkmark at top:0 which sits ~1px low in the box */
   .toggle-row input[type="checkbox"]:checked + label::after { top: -1px; }
   .save-hint { text-align: center; color: #c0392b; }
+  /* small spinning circle shown while a slow request is in flight */
+  .throbber {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-left: .4rem;
+    border: 2px solid #cfcfcf;
+    border-top-color: #3c7fb1;
+    border-radius: 50%;
+    vertical-align: middle;
+    animation: throbber-spin .8s linear infinite;
+  }
+  @keyframes throbber-spin { to { transform: rotate(360deg); } }
   /* plex sign in: the server picker is a list of checkboxes, one row each */
   #plex-server-list { text-align: left; margin: .25rem 0; }
   #plex-server-list .server-row { display: flex; align-items: center; gap: .4rem; margin: .2rem 0; }
@@ -568,13 +581,14 @@
                 </div>
                 <div class="save-row">
                   <button id="plex-signin-connect" type="button" class="default" disabled>connect</button>
+                  <span id="plex-signin-connect-throb" class="throbber" style="display:none" aria-label="working"></span>
                 </div>
                 <div id="plex-signin-connect-msg" style="display:none"></div>
               </div>
               <div class="field">
                 <label for="cfg-plex-url">plex url</label>
                 <input id="cfg-plex-url" type="text" autocomplete="off" spellcheck="false">
-                <div class="hint">comma separated for multiple servers, set by sign in above, edit only to override...</div>
+                <div class="hint">comma separated for multiple servers. set by sign in above.</div>
               </div>
               <div class="field">
                 <label for="cfg-plex-username">plex username</label>
@@ -999,6 +1013,7 @@
     serverList: $("plex-server-list"),
     serverUri: $("plex-server-uri"),
     connect: $("plex-signin-connect"),
+    connectThrob: $("plex-signin-connect-throb"),
     connectMsg: $("plex-signin-connect-msg"),
   };
   let plexServersById = {};
@@ -1135,6 +1150,7 @@
     const servers = [...plexUI.serverList.querySelectorAll("input:checked")].map(cb => cb.value);
     if (!servers.length) return;
     plexUI.connect.disabled = true;
+    plexUI.connectThrob.style.display = "";
     try {
       const r = await fetch("/api/plex/signin/select", {
         method: "POST",
@@ -1144,12 +1160,14 @@
       if (!r.ok) {
         showMsg(plexUI.connectMsg, await r.text(), false);
         plexUI.connect.disabled = false;
+        plexUI.connectThrob.style.display = "none";
         return;
       }
       waitRestart(plexUI.connectMsg);
     } catch (e) {
       showMsg(plexUI.connectMsg, "could not save, server unreachable", false);
       plexUI.connect.disabled = false;
+      plexUI.connectThrob.style.display = "none";
     }
   });
 
