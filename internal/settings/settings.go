@@ -21,20 +21,21 @@ type Settings struct {
 // vars. Empty fields mean "use the env value", so saving through the web UI
 // never wipes configuration the user didn't touch.
 type GeneralSettings struct {
-	DiscordRedirectURI    string `json:"discord_redirect_uri,omitempty"`
-	DiscordScopes         string `json:"discord_scopes,omitempty"`
-	ActivityName          string `json:"activity_name,omitempty"`
-	JellyfinWatchingName  string `json:"jellyfin_watching_name,omitempty"`
-	JellyfinListeningName string `json:"jellyfin_listening_name,omitempty"`
-	PlexWatchingName      string `json:"plex_watching_name,omitempty"`
-	PlexListeningName     string `json:"plex_listening_name,omitempty"`
-	JellyfinURL           string `json:"jellyfin_url,omitempty"`
-	JellyfinAPIKey        string `json:"jellyfin_api_key,omitempty"`
-	JellyfinUsername      string `json:"jellyfin_username,omitempty"`
-	PlexURL               string `json:"plex_url,omitempty"`
-	PlexToken             string `json:"plex_token,omitempty"`
-	PlexUsername          string `json:"plex_username,omitempty"`
-	PollIntervalSeconds   int    `json:"poll_interval_seconds,omitempty"`
+	DiscordRedirectURI    string   `json:"discord_redirect_uri,omitempty"`
+	DiscordScopes         string   `json:"discord_scopes,omitempty"`
+	ActivityName          string   `json:"activity_name,omitempty"`
+	JellyfinWatchingName  string   `json:"jellyfin_watching_name,omitempty"`
+	JellyfinListeningName string   `json:"jellyfin_listening_name,omitempty"`
+	PlexWatchingName      string   `json:"plex_watching_name,omitempty"`
+	PlexListeningName     string   `json:"plex_listening_name,omitempty"`
+	JellyfinURL           string   `json:"jellyfin_url,omitempty"`
+	JellyfinAPIKey        string   `json:"jellyfin_api_key,omitempty"`
+	JellyfinUsername      string   `json:"jellyfin_username,omitempty"`
+	PlexURL               string   `json:"plex_url,omitempty"`
+	PlexURLs              []string `json:"plex_urls,omitempty"`
+	PlexToken             string   `json:"plex_token,omitempty"`
+	PlexUsername          string   `json:"plex_username,omitempty"`
+	PollIntervalSeconds   int      `json:"poll_interval_seconds,omitempty"`
 	// pointers so an explicit false survives the json round-trip. nil means
 	// "not set", which keeps the shipped default (on)
 	ShowProgress *bool `json:"show_progress,omitempty"`
@@ -86,8 +87,18 @@ func (g GeneralSettings) Apply(c *config.Config) {
 	if g.JellyfinUsername != "" {
 		c.JellyfinUsername = g.JellyfinUsername
 	}
-	if g.PlexURL != "" {
+	// the server list wins when present, the legacy single url keeps older
+	// settings.json files working. either way PlexURL stays the first entry so
+	// single-server callers keep seeing a usable value.
+	if len(g.PlexURLs) > 0 {
+		urls := config.SplitURLList(strings.Join(g.PlexURLs, ","))
+		if len(urls) > 0 {
+			c.PlexURLs = urls
+			c.PlexURL = urls[0]
+		}
+	} else if g.PlexURL != "" {
 		c.PlexURL = strings.TrimRight(g.PlexURL, "/")
+		c.PlexURLs = []string{c.PlexURL}
 	}
 	if g.PlexToken != "" {
 		c.PlexToken = g.PlexToken

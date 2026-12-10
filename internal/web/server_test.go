@@ -788,6 +788,48 @@ func TestHandleConfigPostPlexMerge(t *testing.T) {
 	}
 }
 
+// TestHandleConfigPlexMultiURL covers the comma-separated server list: get
+// joins every configured url, post splits it back into the list.
+func TestHandleConfigPlexMultiURL(t *testing.T) {
+	cfg := &config.Config{
+		PlexURL:   "http://a.example",
+		PlexURLs:  []string{"http://a.example", "http://b.example"},
+		PlexToken: "plex-secret",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.PlexURL != "http://a.example, http://b.example" {
+		t.Errorf("plexUrl = %q, want the joined server list", v.PlexURL)
+	}
+
+	body := `{"plexUrl":"http://c.example, http://d.example"}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	got := prefs.Get().General
+	if len(got.PlexURLs) != 2 || got.PlexURLs[0] != "http://c.example" || got.PlexURLs[1] != "http://d.example" {
+		t.Errorf("plexUrls = %v, want [http://c.example http://d.example]", got.PlexURLs)
+	}
+	if got.PlexURL != "http://c.example" {
+		t.Errorf("plexUrl = %q, want the first entry", got.PlexURL)
+	}
+}
+
 // TestStatusPreviewUsesPlex checks the status endpoint previews plex playback
 // with the plex watching name when jellyfin has nothing playing.
 func TestStatusPreviewUsesPlex(t *testing.T) {

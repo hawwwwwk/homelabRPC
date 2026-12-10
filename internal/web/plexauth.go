@@ -100,7 +100,7 @@ func (s *Server) handlePlexSigninStatus(w http.ResponseWriter, r *http.Request) 
 
 	// already resolved: hand back the cached result
 	if s.sign.token != "" {
-		writePlexSigninAuthorized(w, s.sign, s.cfg.PlexURL)
+		writePlexSigninAuthorized(w, s.sign, s.cfg.PlexURLList())
 		return
 	}
 	if s.sign.pin == nil {
@@ -141,13 +141,13 @@ func (s *Server) handlePlexSigninStatus(w http.ResponseWriter, r *http.Request) 
 	s.sign.token = pin.AuthToken
 	s.sign.user = user
 	s.sign.servers = servers
-	writePlexSigninAuthorized(w, s.sign, s.cfg.PlexURL)
+	writePlexSigninAuthorized(w, s.sign, s.cfg.PlexURLList())
 }
 
 // writePlexSigninAuthorized renders the resolved account + server list. owned
-// servers come first, and the one matching the currently configured url is
-// flagged so the ui can pre-select it.
-func writePlexSigninAuthorized(w http.ResponseWriter, sign *plexSignIn, currentURL string) {
+// servers come first, and every server whose uri matches one of the currently
+// configured urls is flagged so the ui can pre-check it.
+func writePlexSigninAuthorized(w http.ResponseWriter, sign *plexSignIn, currentURLs []string) {
 	v := plexSigninStatusView{State: "authorized"}
 	if sign.user != nil {
 		name := sign.user.Username
@@ -164,7 +164,10 @@ func writePlexSigninAuthorized(w http.ResponseWriter, sign *plexSignIn, currentU
 		}
 		return servers[i].Name < servers[j].Name
 	})
-	current := strings.TrimRight(currentURL, "/")
+	current := make(map[string]bool, len(currentURLs))
+	for _, u := range currentURLs {
+		current[strings.TrimRight(u, "/")] = true
+	}
 	for _, svc := range servers {
 		uri := svc.BestURI()
 		v.Servers = append(v.Servers, plexSigninSvc{
@@ -172,56 +175,79 @@ func writePlexSigninAuthorized(w http.ResponseWriter, sign *plexSignIn, currentU
 			Name:     svc.Name,
 			URI:      uri,
 			Owned:    svc.Owned,
-			Selected: current != "" && strings.TrimRight(uri, "/") == current,
+			Selected: uri != "" && current[strings.TrimRight(uri, "/")],
 		})
 	}
 	writeJSON(w, v)
 }
 
-// handlePlexSigninSelect persists the chosen server's url and token to
-// settings.json, then restarts so the poller picks them up.
+// handlePlexSigninSelect persists the chosen servers' urls and the account
+// token to settings.json, then restarts so the poller picks them up. any
+// number of servers can be picked, unreachable ones are dropped.
 func (s *Server) handlePlexSigninSelect(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Server string `json:"server"`
+		Servers []string `json:"servers"`
+		Server  string   `json:"server"` // legacy single-server pick
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil || req.Server == "" {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
+		http.Error(w, "pick a server", http.StatusBadRequest)
+		return
+	}
+	ids := req.Servers
+	if len(ids) == 0 && req.Server != "" {
+		ids = []string{req.Server}
+	}
+	if len(ids) == 0 {
 		http.Error(w, "pick a server", http.StatusBadRequest)
 		return
 	}
 
-	// copy the chosen resource and the account token out of the sign-in state
+	// copy the chosen resources and the account token out of the sign-in state
 	s.sign.mu.Lock()
-	var chosen *plexauth.Resource
+	var chosen []*plexauth.Resource
 	var accountToken string
 	if s.sign.token != "" {
 		accountToken = s.sign.token
-		for i := range s.sign.servers {
-			if s.sign.servers[i].ClientIdentifier == req.Server {
-				chosen = &s.sign.servers[i]
-				break
+		for _, id := range ids {
+			for i := range s.sign.servers {
+				if s.sign.servers[i].ClientIdentifier == id {
+					chosen = append(chosen, &s.sign.servers[i])
+					break
+				}
 			}
 		}
 	}
 	s.sign.mu.Unlock()
 
-	if chosen == nil {
+	if len(chosen) == 0 {
 		http.Error(w, "sign in first, then pick a server", http.StatusBadRequest)
 		return
 	}
-	token := chosen.Token(accountToken)
-	uri := s.pickServerURI(r.Context(), *chosen, token)
-	if uri == "" {
-		s.log.Warn("no reachable plex connection", "server", chosen.Name)
-		http.Error(w, "couldn't reach that server from here, every address plex listed failed", http.StatusBadGateway)
+
+	// one token covers every server (the account token), so probe with exactly
+	// that one: a server that only answers to its own token is not something
+	// the poller could use either
+	var urls []string
+	for _, res := range chosen {
+		uri := s.pickServerURI(r.Context(), *res, accountToken)
+		if uri == "" {
+			s.log.Warn("no reachable plex connection", "server", res.Name)
+			continue
+		}
+		urls = append(urls, strings.TrimRight(uri, "/"))
+	}
+	if len(urls) == 0 {
+		http.Error(w, "couldn't reach those servers from here, every address plex listed failed", http.StatusBadGateway)
 		return
 	}
 
 	s.saveMu.Lock()
 	merged := s.settings.Get()
-	merged.General.PlexURL = strings.TrimRight(uri, "/")
-	merged.General.PlexToken = token
+	merged.General.PlexURLs = urls
+	merged.General.PlexURL = urls[0]
+	merged.General.PlexToken = accountToken
 	err := s.settings.Set(merged)
-	savedURL := merged.General.PlexURL
+	savedURLs := merged.General.PlexURLs
 	s.saveMu.Unlock()
 	if err != nil {
 		s.log.Error("save plex settings", "error", err)
@@ -231,7 +257,7 @@ func (s *Server) handlePlexSigninSelect(w http.ResponseWriter, r *http.Request) 
 
 	writeJSON(w, map[string]string{"status": "saved"})
 	if s.restart != nil {
-		s.log.Info("plex server selected, restarting", "url", savedURL)
+		s.log.Info("plex servers selected, restarting", "urls", strings.Join(savedURLs, ", "))
 		go s.restart()
 	}
 }
@@ -284,6 +310,7 @@ func (s *Server) handlePlexSignout(w http.ResponseWriter, r *http.Request) {
 	merged := s.settings.Get()
 	merged.General.PlexToken = ""
 	merged.General.PlexURL = ""
+	merged.General.PlexURLs = nil
 	err := s.settings.Set(merged)
 	s.saveMu.Unlock()
 	if err != nil {

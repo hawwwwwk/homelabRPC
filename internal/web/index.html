@@ -240,6 +240,10 @@
   /* 7.css parks the checkmark at top:0 which sits ~1px low in the box */
   .toggle-row input[type="checkbox"]:checked + label::after { top: -1px; }
   .save-hint { text-align: center; color: #c0392b; }
+  /* plex sign in: the server picker is a list of checkboxes, one row each */
+  #plex-server-list { text-align: left; margin: .25rem 0; }
+  #plex-server-list .server-row { display: flex; align-items: center; gap: .4rem; margin: .2rem 0; }
+  #plex-server-list .server-row input[type="checkbox"] { position: absolute; width: 0; }
   /* plex sign in: the pairing code is large monospace so it is easy to read
      out or type into plex.tv */
   .plex-code {
@@ -556,8 +560,9 @@
               <div id="plex-signin-authorized" style="display:none">
                 <div class="hint" id="plex-signin-user"></div>
                 <div class="field">
-                  <label for="plex-server-select">server</label>
-                  <select id="plex-server-select"></select>
+                  <label>servers</label>
+                  <div class="hint">pick every server to read from, whatever is playing wins</div>
+                  <div id="plex-server-list"></div>
                   <div class="hint" id="plex-server-uri"></div>
                 </div>
                 <div class="save-row">
@@ -568,7 +573,7 @@
               <div class="field">
                 <label for="cfg-plex-url">plex url</label>
                 <input id="cfg-plex-url" type="text" autocomplete="off" spellcheck="false">
-                <div class="hint">set by sign in above, please edit only to override...</div>
+                <div class="hint">comma separated for multiple servers, set by sign in above, edit only to override...</div>
               </div>
               <div class="field">
                 <label for="cfg-plex-username">plex username</label>
@@ -990,7 +995,7 @@
     pendingMsg: $("plex-signin-pending-msg"),
     authorized: $("plex-signin-authorized"),
     user: $("plex-signin-user"),
-    serverSelect: $("plex-server-select"),
+    serverList: $("plex-server-list"),
     serverUri: $("plex-server-uri"),
     connect: $("plex-signin-connect"),
     connectMsg: $("plex-signin-connect-msg"),
@@ -1023,15 +1028,21 @@
     plexUI.start.disabled = true;
     const u = v.user ? (v.user.name || v.user.email) : "";
     plexUI.user.textContent = u ? "signed in as " + u : "";
-    plexUI.serverSelect.replaceChildren();
+    plexUI.serverList.replaceChildren();
     plexServersById = {};
     for (const svc of (v.servers || [])) {
       plexServersById[svc.id] = svc;
-      const opt = document.createElement("option");
-      opt.value = svc.id;
-      opt.textContent = svc.name + (svc.owned ? "" : " (shared)");
-      if (svc.selected) opt.selected = true;
-      plexUI.serverSelect.append(opt);
+      const row = document.createElement("div");
+      row.className = "server-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.value = svc.id;
+      cb.checked = !!svc.selected;
+      cb.addEventListener("change", plexUpdateServerUri);
+      const label = document.createElement("label");
+      label.textContent = svc.name + (svc.owned ? "" : " (shared)");
+      row.append(cb, label);
+      plexUI.serverList.append(row);
     }
     plexUI.connect.disabled = (v.servers || []).length === 0;
     plexUpdateServerUri();
@@ -1044,8 +1055,12 @@
     plexUI.pendingMsg.textContent = "that code expired, start a new sign in";
   }
   function plexUpdateServerUri() {
-    const svc = plexServersById[plexUI.serverSelect.value];
-    plexUI.serverUri.textContent = svc && svc.uri ? svc.uri : "";
+    const uris = [];
+    for (const cb of plexUI.serverList.querySelectorAll("input:checked")) {
+      const svc = plexServersById[cb.value];
+      if (svc && svc.uri) uris.push(svc.uri);
+    }
+    plexUI.serverUri.textContent = uris.join(", ");
   }
 
   async function plexPollSignIn() {
@@ -1110,17 +1125,15 @@
     }
   });
 
-  plexUI.serverSelect.addEventListener("change", plexUpdateServerUri);
-
   plexUI.connect.addEventListener("click", async () => {
-    const server = plexUI.serverSelect.value;
-    if (!server) return;
+    const servers = [...plexUI.serverList.querySelectorAll("input:checked")].map(cb => cb.value);
+    if (!servers.length) return;
     plexUI.connect.disabled = true;
     try {
       const r = await fetch("/api/plex/signin/select", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({server}),
+        body: JSON.stringify({servers}),
       });
       if (!r.ok) {
         showMsg(plexUI.connectMsg, await r.text(), false);

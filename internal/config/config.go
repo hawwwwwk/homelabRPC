@@ -83,8 +83,9 @@ type Config struct {
 	JellyfinURL           string
 	JellyfinAPIKey        string
 	JellyfinUsername      string
-	PlexURL               string // optional second source, same schema as jellyfin
-	PlexToken             string // plex auth token, sent as the X-Plex-Token header
+	PlexURL               string   // first configured plex server, kept for single-server callers
+	PlexURLs              []string // all plex servers to read sessions from, PLEX_URL split on commas
+	PlexToken             string   // plex auth token, sent as the X-Plex-Token header
 	PlexUsername          string
 	PublicArtURL          string // public base url of this server, for padded artwork
 	// where artwork from lan-only media servers is uploaded so discord can
@@ -125,6 +126,7 @@ type Formats struct {
 
 func Load() (*Config, error) {
 	listenAddr := env("LISTEN_ADDR", ":8097")
+	plexURLs := SplitURLList(os.Getenv("PLEX_URL"))
 	c := &Config{
 		ListenAddr:            listenAddr,
 		DataDir:               env("DATA_DIR", "/data"),
@@ -145,7 +147,8 @@ func Load() (*Config, error) {
 		JellyfinURL:           strings.TrimRight(os.Getenv("JELLYFIN_URL"), "/"),
 		JellyfinAPIKey:        os.Getenv("JELLYFIN_API_KEY"),
 		JellyfinUsername:      os.Getenv("JELLYFIN_USERNAME"),
-		PlexURL:               strings.TrimRight(os.Getenv("PLEX_URL"), "/"),
+		PlexURL:               firstURL(plexURLs),
+		PlexURLs:              plexURLs,
 		PlexToken:             os.Getenv("PLEX_TOKEN"),
 		PlexUsername:          os.Getenv("PLEX_USERNAME"),
 		PublicArtURL:          strings.TrimRight(os.Getenv("PUBLIC_ART_URL"), "/"),
@@ -158,6 +161,37 @@ func Load() (*Config, error) {
 		ListenHover:           env("LISTEN_HOVER", DefaultListenHover),
 	}
 	return c, nil
+}
+
+// SplitURLList splits a comma-separated list of server urls, trims trailing
+// slashes and drops empty entries. order is preserved.
+func SplitURLList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if u := strings.TrimRight(strings.TrimSpace(part), "/"); u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func firstURL(urls []string) string {
+	if len(urls) == 0 {
+		return ""
+	}
+	return urls[0]
+}
+
+// PlexURLList returns every configured plex server url, falling back to the
+// legacy single-url field when the list is empty.
+func (c *Config) PlexURLList() []string {
+	if len(c.PlexURLs) > 0 {
+		return c.PlexURLs
+	}
+	if c.PlexURL != "" {
+		return []string{c.PlexURL}
+	}
+	return nil
 }
 
 // ActivityNames returns the four per-source activity-name overrides. The web
@@ -298,7 +332,7 @@ func (c *Config) Validate() error {
 		missing = append(missing, "DISCORD_CLIENT_SECRET")
 	}
 	jellyfinConfigured := c.JellyfinURL != "" && c.JellyfinAPIKey != ""
-	plexConfigured := c.PlexURL != "" && c.PlexToken != ""
+	plexConfigured := len(c.PlexURLList()) > 0 && c.PlexToken != ""
 	if !jellyfinConfigured && !plexConfigured {
 		missing = append(missing, "a media server: JELLYFIN_URL+JELLYFIN_API_KEY or PLEX_URL+PLEX_TOKEN")
 	}

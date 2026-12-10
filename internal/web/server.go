@@ -164,8 +164,8 @@ func (s *Server) statusData(ctx context.Context) viewData {
 		JellyfinURL:    s.cfg.JellyfinURL,
 		JellyfinConfig: s.cfg.JellyfinURL != "" && s.cfg.JellyfinAPIKey != "",
 		PlexOK:         s.plex.Healthy(),
-		PlexURL:        s.cfg.PlexURL,
-		PlexConfigured: s.cfg.PlexURL != "" && s.cfg.PlexToken != "",
+		PlexURL:        strings.Join(s.cfg.PlexURLList(), ", "),
+		PlexConfigured: len(s.cfg.PlexURLList()) > 0 && s.cfg.PlexToken != "",
 		ArtPreference:  s.jelly.ArtPreference(),
 		ActivityName:   name,
 		Version:        config.Version,
@@ -476,7 +476,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		PlexListeningName:     plexListening,
 		JellyfinURL:           s.cfg.JellyfinURL,
 		JellyfinUsername:      s.cfg.JellyfinUsername,
-		PlexURL:               s.cfg.PlexURL,
+		PlexURL:               strings.Join(s.cfg.PlexURLList(), ", "),
 		PlexUsername:          s.cfg.PlexUsername,
 		PollIntervalSeconds:   int(s.cfg.PollInterval.Seconds()),
 		JellyfinAPIKey:        s.cfg.JellyfinAPIKey != "",
@@ -554,7 +554,17 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	assign(&merged.General.DiscordScopes, req.DiscordScopes)
 	assign(&merged.General.JellyfinURL, req.JellyfinURL)
 	assign(&merged.General.JellyfinAPIKey, req.JellyfinAPIKey)
-	assign(&merged.General.PlexURL, req.PlexURL)
+	// the plex url field carries a comma-separated server list. blank keeps the
+	// stored value like every other assign field
+	if req.PlexURL != nil && *req.PlexURL != "" {
+		urls := config.SplitURLList(*req.PlexURL)
+		merged.General.PlexURLs = urls
+		if len(urls) > 0 {
+			merged.General.PlexURL = urls[0]
+		} else {
+			merged.General.PlexURL = ""
+		}
+	}
 	assign(&merged.General.PlexToken, req.PlexToken)
 	// the global activity name and the username filters are fields where blank
 	// is a valid value (no override / no user filter), so an included field

@@ -39,9 +39,9 @@ at least one server is required, both can be configured at once:
 - **plex**: nothing to set up here. once the web ui is up, open
   **plex → connection** and hit **sign in with plex**: you get a short code to
   approve at plex.tv, then pick which of your servers to track from the list it
-  discovers. no token digging through devtools. (`PLEX_URL`/`PLEX_TOKEN` env
-  vars still work as a headless override. the token is the same `X-Plex-Token`
-  value, see the
+  discovers (multiple servers can be picked, whatever is playing wins). no
+  token digging through devtools. (`PLEX_URL`/`PLEX_TOKEN` env vars still work
+  as a headless override. the token is the same `X-Plex-Token` value, see the
   [official guide](https://support.plex.tv/articles/204059436-finding-your-plex-token/).)
 
 ### 3. configure and run
@@ -71,7 +71,7 @@ then open <http://localhost:8097> and hit **connect discord**.
 | `DISCORD_CLIENT_SECRET` | yes | none | client secret of the shipped discord app |
 | `JELLYFIN_URL` | yes* | none | jellyfin base url, no trailing slash |
 | `JELLYFIN_API_KEY` | yes* | none | jellyfin api key |
-| `PLEX_URL` | no | (via ui) | plex base url, normally set by the web ui sign-in |
+| `PLEX_URL` | no | (via ui) | plex base url, comma-separated for multiple servers, normally set by the web ui sign-in |
 | `PLEX_TOKEN` | no | (via ui) | plex token, normally set by the web ui sign-in |
 | `DISCORD_CLIENT_ID` | no | `1579962581974646997` | shipped app, override for your own |
 | `DISCORD_REDIRECT_URI` | no | `http://localhost:8097/auth/discord/callback` | must match the app's redirect |

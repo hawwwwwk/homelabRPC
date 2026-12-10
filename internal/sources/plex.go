@@ -115,57 +115,70 @@ func (s *PlexSource) Healthy() bool {
 	return s.healthy
 }
 
-// Poll returns the currently playing plex item, or nil if nothing is playing.
+// Poll returns the currently playing plex item across every configured
+// server, or nil if nothing is playing. Servers are queried in parallel and
+// their best sessions battle it out: an actively playing session beats a
+// paused one, and ties go to the earlier server in config order (no priority
+// setting yet, that is a later problem).
 func (s *PlexSource) Poll(ctx context.Context) (*NowPlaying, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.PlexURL+"/status/sessions", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("X-Plex-Token", s.cfg.PlexToken)
-
-	resp, err := s.client.Do(req)
-	if err != nil {
-		s.setHealthy(false)
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-		s.setHealthy(false)
-		return nil, fmt.Errorf("plex /status/sessions: %s: %s", resp.Status, body)
-	}
-	s.setHealthy(true)
-
-	var mc plexSessions
-	if err := xml.NewDecoder(resp.Body).Decode(&mc); err != nil {
-		return nil, fmt.Errorf("plex decode: %w", err)
+	urls := s.cfg.PlexURLList()
+	if len(urls) == 0 {
+		return nil, nil
 	}
 
-	// filter to the configured user if set. plex sessions carry no activity
-	// timestamp, so prefer a session that is actively playing over a paused
-	// one and otherwise take the first match.
-	candidates := make([]plexSession, 0, len(mc.Videos)+len(mc.Tracks))
-	candidates = append(candidates, mc.Videos...)
-	candidates = append(candidates, mc.Tracks...)
+	type serverResult struct {
+		base  string
+		sess  plexSession
+		found bool // the server had a session for us
+		err   error
+	}
+	results := make([]serverResult, len(urls))
+	var wg sync.WaitGroup
+	for i, base := range urls {
+		wg.Add(1)
+		go func(i int, base string) {
+			defer wg.Done()
+			sess, found, err := s.pollServer(ctx, base)
+			results[i] = serverResult{base: base, sess: sess, found: found, err: err}
+		}(i, base)
+	}
+	wg.Wait()
+
+	anyOK := false
+	for _, r := range results {
+		if r.err == nil {
+			anyOK = true
+			continue
+		}
+		s.log.Debug("plex server poll failed", "url", r.base, "error", r.err)
+	}
+	s.setHealthy(anyOK)
+	if !anyOK {
+		// every url failed this tick: report it and keep the cached playback
+		msgs := make([]string, 0, len(results))
+		for _, r := range results {
+			msgs = append(msgs, r.base+": "+r.err.Error())
+		}
+		return nil, fmt.Errorf("plex poll: %s", strings.Join(msgs, ", "))
+	}
+
 	best := -1
-	for i := range candidates {
-		c := candidates[i]
-		if s.cfg.PlexUsername != "" && !strings.EqualFold(c.User.Title, s.cfg.PlexUsername) {
+	for i := range results {
+		if !results[i].found {
 			continue
 		}
-		if c.RatingKey == "" {
-			continue
-		}
-		if best == -1 || (c.Player.State == "playing" && candidates[best].Player.State != "playing") {
+		if best == -1 || (results[i].sess.Player.State == "playing" && results[best].sess.Player.State != "playing") {
 			best = i
 		}
 	}
 	if best == -1 {
+		// a live server answered with nothing playing, clear the cache
 		s.resetTrack()
 		return nil, nil
 	}
 
-	sess := candidates[best]
+	sess := results[best].sess
+	base := results[best].base
 	pos := time.Duration(sess.ViewOffset) * time.Millisecond
 	dur := time.Duration(sess.Duration) * time.Millisecond
 
@@ -227,8 +240,55 @@ func (s *PlexSource) Poll(ctx context.Context) (*NowPlaying, error) {
 	s.lastPlayback = np
 	s.mu.Unlock()
 
-	np.ImageURL = s.resolveArtwork(ctx, sess)
+	np.ImageURL = s.resolveArtwork(ctx, base, sess)
 	return np, nil
+}
+
+// pollServer fetches one server's session feed and returns its best session:
+// filtered to the configured user, with an actively playing session preferred
+// over a paused one. found reports whether a session survived the filters.
+func (s *PlexSource) pollServer(ctx context.Context, base string) (sess plexSession, found bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/status/sessions", nil)
+	if err != nil {
+		return sess, false, err
+	}
+	req.Header.Set("X-Plex-Token", s.cfg.PlexToken)
+
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return sess, false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		return sess, false, fmt.Errorf("plex /status/sessions: %s: %s", resp.Status, body)
+	}
+
+	var mc plexSessions
+	if err := xml.NewDecoder(resp.Body).Decode(&mc); err != nil {
+		return sess, false, fmt.Errorf("plex decode: %w", err)
+	}
+
+	candidates := make([]plexSession, 0, len(mc.Videos)+len(mc.Tracks))
+	candidates = append(candidates, mc.Videos...)
+	candidates = append(candidates, mc.Tracks...)
+	best := -1
+	for i := range candidates {
+		c := candidates[i]
+		if s.cfg.PlexUsername != "" && !strings.EqualFold(c.User.Title, s.cfg.PlexUsername) {
+			continue
+		}
+		if c.RatingKey == "" {
+			continue
+		}
+		if best == -1 || (c.Player.State == "playing" && candidates[best].Player.State != "playing") {
+			best = i
+		}
+	}
+	if best == -1 {
+		return sess, false, nil
+	}
+	return candidates[best], true, nil
 }
 
 // CurrentPlayback returns the last plex poll result, or nil if nothing was
@@ -243,15 +303,16 @@ func (s *PlexSource) CurrentPlayback() *NowPlaying {
 	return &np
 }
 
-// resolveArtwork builds the url discord should fetch for a session's artwork.
-// plex image urls need the auth token, so when PublicArtURL is set the image
-// goes through our own /art/plex endpoint (which fetches it with the token and
-// pads it square). Otherwise the token rides along in the query string, which
-// only works when plex is reachable from discord. a lan-only server gets its
-// artwork bytes relayed to a public temp host instead, falling back to the lan
-// url whenever the relay cannot help. Episodes show the series poster,
-// everything else its own.
-func (s *PlexSource) resolveArtwork(ctx context.Context, sess plexSession) string {
+// resolveArtwork builds the url discord should fetch for a session's artwork,
+// resolving against the server the session came from. plex image urls need the
+// auth token, so when PublicArtURL is set the image goes through our own
+// /art/plex endpoint (which fetches it with the token and pads it square).
+// Otherwise the token rides along in the query string, which only works when
+// plex is reachable from discord. a lan-only server gets its artwork bytes
+// relayed to a public temp host instead, falling back to the lan url whenever
+// the relay cannot help. Episodes show the series poster, everything else its
+// own.
+func (s *PlexSource) resolveArtwork(ctx context.Context, base string, sess plexSession) string {
 	id, path := sess.RatingKey, sess.Thumb
 	if sess.Type == "episode" && sess.GrandparentRatingKey != "" {
 		id, path = sess.GrandparentRatingKey, sess.GrandparentThumb
@@ -262,25 +323,28 @@ func (s *PlexSource) resolveArtwork(ctx context.Context, sess plexSession) strin
 	if path == "" {
 		return ""
 	}
-	lanURL := s.cfg.PlexURL + path + "?X-Plex-Token=" + url.QueryEscape(s.cfg.PlexToken)
-	if !s.isLanHost(ctx) || s.relay == nil {
+	lanURL := base + path + "?X-Plex-Token=" + url.QueryEscape(s.cfg.PlexToken)
+	if !s.isLanHost(ctx, base) || s.relay == nil {
 		return lanURL
 	}
-	if u, ok := s.relay.Cached(path); ok {
+	// thumb paths are server-local, so the same path on two servers can name
+	// different images: every relay and backoff key carries the server url
+	key := base + path
+	if u, ok := s.relay.Cached(key); ok {
 		return u
 	}
-	if s.relay.Failed(path) || s.fetchBackoff(path) {
+	if s.relay.Failed(key) || s.fetchBackoff(key) {
 		return lanURL
 	}
 	relayCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	data, ctype, err := s.getImage(relayCtx, path)
+	data, ctype, err := s.getImage(relayCtx, base, path)
 	if err != nil {
-		s.noteFetchFailed(path)
+		s.noteFetchFailed(key)
 		s.log.Warn("plex artwork fetch for relay failed", "error", err)
 		return lanURL
 	}
-	pub, err := s.relay.Publish(relayCtx, path, data, ctype)
+	pub, err := s.relay.Publish(relayCtx, key, data, ctype)
 	if err != nil {
 		s.log.Warn("art relay upload failed, using lan url", "error", err)
 		return lanURL
@@ -289,20 +353,20 @@ func (s *PlexSource) resolveArtwork(ctx context.Context, sess plexSession) strin
 	return pub
 }
 
-// isLanHost reports whether the configured plex server is only reachable from
-// the local network, i.e. discord cannot fetch its images directly. plex.direct
+// isLanHost reports whether a plex server url is only reachable from the
+// local network, i.e. discord cannot fetch its images directly. plex.direct
 // urls embed the address in their first label. other hosts are resolved once
 // and the verdict memoized per url, since config only changes on restart.
-func (s *PlexSource) isLanHost(ctx context.Context) bool {
+func (s *PlexSource) isLanHost(ctx context.Context, base string) bool {
 	s.mu.Lock()
-	cached, ok := s.lanHosts[s.cfg.PlexURL]
+	cached, ok := s.lanHosts[base]
 	s.mu.Unlock()
 	if ok {
 		return cached
 	}
-	lan := plexHostIsLan(ctx, s.cfg.PlexURL)
+	lan := plexHostIsLan(ctx, base)
 	s.mu.Lock()
-	s.lanHosts[s.cfg.PlexURL] = lan
+	s.lanHosts[base] = lan
 	s.mu.Unlock()
 	return lan
 }
@@ -388,7 +452,9 @@ func (s *PlexSource) noteFetchFailed(path string) {
 // SeriesArtworkPNG returns the artwork for a plex ratingKey padded onto a
 // square transparent canvas, so Discord's client-side crop shows the whole
 // image. The poster (thumb) is preferred, the background (art) is the
-// fallback. Results are cached per ratingKey.
+// fallback. Every configured server is tried in order until one answers,
+// ratingKeys can collide across servers, so the first hit wins. Results are
+// cached per ratingKey.
 func (s *PlexSource) SeriesArtworkPNG(ctx context.Context, ratingKey string) ([]byte, string, error) {
 	s.mu.Lock()
 	hit, cached := s.artCache[ratingKey]
@@ -397,40 +463,50 @@ func (s *PlexSource) SeriesArtworkPNG(ctx context.Context, ratingKey string) ([]
 		return hit.data, hit.ctype, nil
 	}
 
-	var meta plexMetadataResponse
-	if err := s.getXML(ctx, "/library/metadata/"+ratingKey, &meta); err != nil {
-		return nil, "", err
-	}
-	path := meta.Video.Thumb
-	if path == "" {
-		path = meta.Video.Art
-	}
-	if path == "" {
-		return nil, "", fmt.Errorf("no artwork for plex item %s", ratingKey)
-	}
-	data, ctype, err := s.getImage(ctx, path)
-	if err != nil {
-		return nil, "", err
-	}
-	if padded, perr := padSquarePNG(data); perr == nil {
-		data, ctype = padded, "image/png"
-	} else {
-		s.log.Warn("artwork padding failed, serving original", "plex", ratingKey, "error", perr)
-	}
+	var lastErr error
+	for _, base := range s.cfg.PlexURLList() {
+		var meta plexMetadataResponse
+		if err := s.getXML(ctx, base, "/library/metadata/"+ratingKey, &meta); err != nil {
+			lastErr = err
+			continue
+		}
+		path := meta.Video.Thumb
+		if path == "" {
+			path = meta.Video.Art
+		}
+		if path == "" {
+			lastErr = fmt.Errorf("no artwork for plex item %s", ratingKey)
+			continue
+		}
+		data, ctype, err := s.getImage(ctx, base, path)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if padded, perr := padSquarePNG(data); perr == nil {
+			data, ctype = padded, "image/png"
+		} else {
+			s.log.Warn("artwork padding failed, serving original", "plex", ratingKey, "error", perr)
+		}
 
-	s.mu.Lock()
-	if len(s.artCache) >= 64 {
-		s.artCache = make(map[string]artEntry, 64)
+		s.mu.Lock()
+		if len(s.artCache) >= 64 {
+			s.artCache = make(map[string]artEntry, 64)
+		}
+		s.artCache[ratingKey] = artEntry{data: data, ctype: ctype}
+		s.mu.Unlock()
+		return data, ctype, nil
 	}
-	s.artCache[ratingKey] = artEntry{data: data, ctype: ctype}
-	s.mu.Unlock()
-	return data, ctype, nil
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no artwork for plex item %s", ratingKey)
+	}
+	return nil, "", lastErr
 }
 
-// getXML fetches a plex json/xml endpoint with the auth token and decodes the
-// response into out.
-func (s *PlexSource) getXML(ctx context.Context, path string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.PlexURL+path, nil)
+// getXML fetches a plex json/xml endpoint from the given server with the auth
+// token and decodes the response into out.
+func (s *PlexSource) getXML(ctx context.Context, base, path string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return err
 	}
@@ -446,9 +522,10 @@ func (s *PlexSource) getXML(ctx context.Context, path string, out any) error {
 	return xml.NewDecoder(resp.Body).Decode(out)
 }
 
-// getImage downloads one of the relative image paths plex metadata reports.
-func (s *PlexSource) getImage(ctx context.Context, path string) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.cfg.PlexURL+path, nil)
+// getImage downloads one of the relative image paths plex metadata reports
+// from the given server.
+func (s *PlexSource) getImage(ctx context.Context, base, path string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 	if err != nil {
 		return nil, "", err
 	}

@@ -256,6 +256,132 @@ func TestPlexPollPrefersPlayingSession(t *testing.T) {
 	}
 }
 
+// multiPlexServer answers /status/sessions with the given xml, anything else
+// 404s.
+func multiPlexServer(t *testing.T, xml string) *httptest.Server {
+	t.Helper()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/status/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte(xml))
+	}))
+	t.Cleanup(up.Close)
+	return up
+}
+
+func playingXML(ratingKey, title string) string {
+	return `<MediaContainer size="1"><Video ratingKey="` + ratingKey + `" type="movie" title="` + title +
+		`" duration="3600000" viewOffset="60000" thumb="/library/metadata/` + ratingKey + `/thumb.jpg">` +
+		`<Player state="playing"/></Video></MediaContainer>`
+}
+
+func pausedXML(ratingKey, title string) string {
+	return `<MediaContainer size="1"><Video ratingKey="` + ratingKey + `" type="movie" title="` + title +
+		`" duration="3600000" viewOffset="60000"><Player state="paused"/></Video></MediaContainer>`
+}
+
+// TestPlexPollMultiServerWinner covers the battle: server one is paused, server
+// two is actively playing, the playing session wins.
+func TestPlexPollMultiServerWinner(t *testing.T) {
+	a := multiPlexServer(t, pausedXML("1", "Paused One"))
+	b := multiPlexServer(t, playingXML("2", "Active Two"))
+	cfg := &config.Config{PlexURLs: []string{a.URL, b.URL}, PlexToken: "test-token"}
+	source := newTestPlex(cfg)
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np == nil || np.Title != "Active Two" || np.ItemID != "2" {
+		t.Errorf("got %v, want the playing session from server two", np)
+	}
+	if !source.Healthy() {
+		t.Error("healthy = false, want true with a live server")
+	}
+}
+
+// TestPlexPollMultiServerTieByOrder covers the no-priority tie-break: two
+// playing sessions and the earlier server in config order wins.
+func TestPlexPollMultiServerTieByOrder(t *testing.T) {
+	a := multiPlexServer(t, playingXML("1", "First Server"))
+	b := multiPlexServer(t, playingXML("2", "Second Server"))
+	cfg := &config.Config{PlexURLs: []string{a.URL, b.URL}, PlexToken: "test-token"}
+	source := newTestPlex(cfg)
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np == nil || np.Title != "First Server" {
+		t.Errorf("got %v, want the earlier server's session on a tie", np)
+	}
+}
+
+// TestPlexPollMultiServerDeadServerIgnored: one url errors, the other answers,
+// the live one wins and the source stays healthy.
+func TestPlexPollMultiServerDeadServerIgnored(t *testing.T) {
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer dead.Close()
+	b := multiPlexServer(t, playingXML("2", "Active Two"))
+	cfg := &config.Config{PlexURLs: []string{dead.URL, b.URL}, PlexToken: "test-token"}
+	source := newTestPlex(cfg)
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if np == nil || np.Title != "Active Two" {
+		t.Errorf("got %v, want the live server's session", np)
+	}
+	if !source.Healthy() {
+		t.Error("healthy = false, want true while one server answers")
+	}
+}
+
+// TestPlexPollMultiServerAllDown: every url fails, poll reports the error and
+// the source goes unhealthy.
+func TestPlexPollMultiServerAllDown(t *testing.T) {
+	dead1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer dead1.Close()
+	dead2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer dead2.Close()
+	cfg := &config.Config{PlexURLs: []string{dead1.URL, dead2.URL}, PlexToken: "test-token"}
+	source := newTestPlex(cfg)
+
+	if _, err := source.Poll(t.Context()); err == nil {
+		t.Error("poll succeeded, want an error when every server fails")
+	}
+	if source.Healthy() {
+		t.Error("healthy = true, want false when every server fails")
+	}
+}
+
+// TestPlexPollMultiServerArtworkBase: the artwork url resolves against the
+// winning server, not the first configured one.
+func TestPlexPollMultiServerArtworkBase(t *testing.T) {
+	a := multiPlexServer(t, pausedXML("1", "Paused One"))
+	b := multiPlexServer(t, playingXML("2", "Active Two"))
+	cfg := &config.Config{PlexURLs: []string{a.URL, b.URL}, PlexToken: "test-token"}
+	source := newTestPlex(cfg)
+
+	np, err := source.Poll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := b.URL + "/library/metadata/2/thumb.jpg?X-Plex-Token=test-token"
+	if np.ImageURL != want {
+		t.Errorf("image URL = %q, want %q", np.ImageURL, want)
+	}
+}
+
 // TestPlexArtworkURLs covers both artwork shapes: with PublicArtURL the image
 // goes through the padding endpoint (episodes use the series poster), without
 // it the plex url carries the token in the query string.

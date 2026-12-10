@@ -62,6 +62,57 @@ func TestLoadRedirectFollowsListenAddr(t *testing.T) {
 	}
 }
 
+func TestSplitURLList(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want []string
+	}{
+		{"", nil},
+		{"http://a:32400", []string{"http://a:32400"}},
+		{"http://a:32400/,http://b:32400/", []string{"http://a:32400", "http://b:32400"}},
+		{" http://a:32400 , , http://b:32400 ", []string{"http://a:32400", "http://b:32400"}},
+		{",,,", nil},
+	} {
+		got := SplitURLList(tc.in)
+		if len(got) != len(tc.want) {
+			t.Errorf("SplitURLList(%q) = %v, want %v", tc.in, got, tc.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != tc.want[i] {
+				t.Errorf("SplitURLList(%q) = %v, want %v", tc.in, got, tc.want)
+				break
+			}
+		}
+	}
+}
+
+func TestLoadSplitsPlexURLList(t *testing.T) {
+	t.Setenv("PLEX_URL", "http://a:32400/, http://b:32400")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.PlexURLs) != 2 || c.PlexURLs[0] != "http://a:32400" || c.PlexURLs[1] != "http://b:32400" {
+		t.Errorf("plexUrls = %v, want [http://a:32400 http://b:32400]", c.PlexURLs)
+	}
+	if c.PlexURL != "http://a:32400" {
+		t.Errorf("plexUrl = %q, want the first entry", c.PlexURL)
+	}
+}
+
+func TestPlexURLListFallsBackToSingleURL(t *testing.T) {
+	c := &Config{PlexURL: "http://solo:32400"}
+	got := c.PlexURLList()
+	if len(got) != 1 || got[0] != "http://solo:32400" {
+		t.Errorf("PlexURLList() = %v, want the single url", got)
+	}
+	empty := &Config{}
+	if got := empty.PlexURLList(); got != nil {
+		t.Errorf("PlexURLList() = %v, want nil for an empty config", got)
+	}
+}
+
 func TestPresenceTogglesDefaultOn(t *testing.T) {
 	os.Unsetenv("SHOW_PROGRESS")
 	os.Unsetenv("SHOW_PAUSED")

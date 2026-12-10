@@ -214,16 +214,71 @@ func TestPlexSigninSelectWritesSettingsAndRestarts(t *testing.T) {
 	if got.PlexURL != up.URL {
 		t.Errorf("plexUrl = %q, want the reachable probe url %q (trailing slash trimmed)", got.PlexURL, up.URL)
 	}
-	if got.PlexToken != "srv-tok" {
-		t.Errorf("plexToken = %q, want the server's own accessToken", got.PlexToken)
+	if len(got.PlexURLs) != 1 || got.PlexURLs[0] != up.URL {
+		t.Errorf("plexUrls = %v, want [%q]", got.PlexURLs, up.URL)
 	}
-	if *sawToken != "srv-tok" {
-		t.Errorf("probe saw token %q, want srv-tok", *sawToken)
+	// one token for every server: the account token, so the probe and the
+	// poller always use the same credentials
+	if got.PlexToken != "acct-tok" {
+		t.Errorf("plexToken = %q, want the account token", got.PlexToken)
+	}
+	if *sawToken != "acct-tok" {
+		t.Errorf("probe saw token %q, want acct-tok", *sawToken)
 	}
 	select {
 	case <-restarted:
 	case <-time.After(2 * time.Second):
 		t.Error("restart callback not fired after select")
+	}
+}
+
+func TestPlexSigninSelectSavesEveryReachableServer(t *testing.T) {
+	up1, _ := fakePlexServer(t)
+	up2, _ := fakePlexServer(t)
+	fake := &fakePlexAuth{
+		pinID: 7, pinCode: "ABCD-1234", authToken: "acct-tok", authorized: true,
+		resources: []plexauth.Resource{
+			{Name: "Home", ClientIdentifier: "home-1", Owned: true,
+				Provides: []string{"server"},
+				Connections: []plexauth.Connection{
+					{URI: up1.URL, Local: true},
+				}},
+			{Name: "Antares", ClientIdentifier: "antares-1", Owned: true,
+				Provides: []string{"server"},
+				Connections: []plexauth.Connection{
+					{URI: up2.URL, Local: true},
+				}},
+			// a dead one mixed in: it must be dropped, the rest saved
+			{Name: "Ghost", ClientIdentifier: "ghost-1", Owned: true,
+				Provides: []string{"server"},
+				Connections: []plexauth.Connection{
+					{URI: "http://127.0.0.1:1/", Local: true},
+				}},
+		},
+	}
+	srv, prefs, _ := newPlexTestServer(t, fake)
+	h := srv.Handler()
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/plex/signin", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/plex/signin/status", nil))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signin/select",
+		strings.NewReader(`{"servers":["home-1","ghost-1","antares-1"]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
+	}
+
+	got := prefs.Get().General
+	want := []string{up1.URL, up2.URL}
+	if len(got.PlexURLs) != len(want) || got.PlexURLs[0] != want[0] || got.PlexURLs[1] != want[1] {
+		t.Errorf("plexUrls = %v, want %v in pick order", got.PlexURLs, want)
+	}
+	if got.PlexURL != up1.URL {
+		t.Errorf("plexUrl = %q, want the first saved url %q", got.PlexURL, up1.URL)
+	}
+	if got.PlexToken != "acct-tok" {
+		t.Errorf("plexToken = %q, want the account token", got.PlexToken)
 	}
 }
 
@@ -297,8 +352,8 @@ func TestPlexSignoutClearsSettingsAndRestarts(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	got := prefs.Get().General
-	if got.PlexURL != "" || got.PlexToken != "" {
-		t.Errorf("plex settings = %q/%q, want both cleared", got.PlexURL, got.PlexToken)
+	if got.PlexURL != "" || got.PlexToken != "" || len(got.PlexURLs) != 0 {
+		t.Errorf("plex settings = %q/%q/%v, want all cleared", got.PlexURL, got.PlexToken, got.PlexURLs)
 	}
 	select {
 	case <-restarted:
