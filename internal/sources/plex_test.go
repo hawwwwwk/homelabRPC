@@ -321,7 +321,7 @@ func TestPlexArtworkRelay(t *testing.T) {
 
 	cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token"}
 	source := NewPlex(cfg, slog.Default())
-	source.relay = artrelay.New(relaySrv.URL, slog.Default())
+	source.relay = artrelay.New("", relaySrv.URL, slog.Default())
 
 	np, err := source.Poll(t.Context())
 	if err != nil {
@@ -357,7 +357,7 @@ func TestPlexArtworkRelayFallback(t *testing.T) {
 
 	cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token"}
 	source := NewPlex(cfg, slog.Default())
-	source.relay = artrelay.New(relaySrv.URL, slog.Default())
+	source.relay = artrelay.New("", relaySrv.URL, slog.Default())
 
 	np, err := source.Poll(t.Context())
 	if err != nil {
@@ -548,6 +548,28 @@ func TestPlexStateLine(t *testing.T) {
 				t.Errorf("plexStateLine = %q; want %q", got, c.want)
 			}
 		})
+	}
+}
+
+func TestNewArtRelay(t *testing.T) {
+	if r := newArtRelay("off", slog.Default()); r != nil {
+		t.Errorf("newArtRelay(\"off\") = %v; want nil so the source keeps lan urls", r)
+	}
+	for _, mode := range []string{"", "pomf", "litterbox"} {
+		if r := newArtRelay(mode, slog.Default()); r == nil {
+			t.Errorf("newArtRelay(%q) = nil; want a relay (empty defaults to pomf)", mode)
+		}
+	}
+}
+
+func TestNewPlexHonorsArtRelay(t *testing.T) {
+	off := NewPlex(&config.Config{ArtRelay: "off"}, slog.Default())
+	if off.relay != nil {
+		t.Error("relay is set with ART_RELAY=off; want nil")
+	}
+	on := NewPlex(&config.Config{ArtRelay: "litterbox"}, slog.Default())
+	if on.relay == nil {
+		t.Error("relay is nil with ART_RELAY=litterbox; want a relay")
 	}
 }
 

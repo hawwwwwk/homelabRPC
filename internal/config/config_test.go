@@ -85,3 +85,38 @@ func TestPresenceTogglesEnvOverride(t *testing.T) {
 		t.Errorf("showProgress = %v, showPaused = %v; want both false", c.ShowProgress, c.ShowPaused)
 	}
 }
+
+func TestArtRelayDefaultIsPomf(t *testing.T) {
+	os.Unsetenv("ART_RELAY")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ArtRelay != DefaultArtRelay {
+		t.Errorf("ArtRelay = %q; want default %q", c.ArtRelay, DefaultArtRelay)
+	}
+}
+
+func TestArtRelayEnvOverride(t *testing.T) {
+	t.Setenv("ART_RELAY", "off")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ArtRelay != "off" {
+		t.Errorf("ArtRelay = %q; want off", c.ArtRelay)
+	}
+}
+
+func TestValidArtRelay(t *testing.T) {
+	for _, mode := range []string{"off", "pomf", "litterbox"} {
+		if !ValidArtRelay(mode) {
+			t.Errorf("ValidArtRelay(%q) = false; want true", mode)
+		}
+	}
+	for _, mode := range []string{"", "OFF", "catbox", "imgur"} {
+		if ValidArtRelay(mode) {
+			t.Errorf("ValidArtRelay(%q) = true; want false", mode)
+		}
+	}
+}

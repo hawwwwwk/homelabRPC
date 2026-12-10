@@ -442,6 +442,7 @@ type configView struct {
 	ListenArt             string       `json:"listenArt"`
 	ListenHover           string       `json:"listenHover"`
 	BadgeMode             string       `json:"badgeMode"`
+	ArtRelay              string       `json:"artRelay"`
 	Defaults              defaultsview `json:"defaults"`
 }
 
@@ -458,6 +459,7 @@ type defaultsview struct {
 	WatchStateFormat      string `json:"watchStateFormat"`
 	ListenDetailsFormat   string `json:"listenDetailsFormat"`
 	ListenStateFormat     string `json:"listenStateFormat"`
+	ArtRelay              string `json:"artRelay"`
 }
 
 func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
@@ -488,6 +490,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		ListenArt:             s.cfg.ListenArtMode(),
 		ListenHover:           s.cfg.ListenHoverMode(),
 		BadgeMode:             s.cfg.BadgeMode(),
+		ArtRelay:              s.cfg.ArtRelay,
 		Defaults: defaultsview{
 			DiscordRedirectURI:    config.DefaultRedirectURI(s.cfg.ListenAddr),
 			DiscordScopes:         config.DefaultScopes,
@@ -501,6 +504,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 			WatchStateFormat:      config.DefaultWatchStateFormat,
 			ListenDetailsFormat:   config.DefaultListenDetailsFormat,
 			ListenStateFormat:     config.DefaultListenStateFormat,
+			ArtRelay:              config.DefaultArtRelay,
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -524,6 +528,7 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		PlexToken           *string `json:"plexToken"`
 		PlexUsername        *string `json:"plexUsername"`
 		PollIntervalSeconds *int    `json:"pollIntervalSeconds"`
+		ArtRelay            *string `json:"artRelay"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -531,6 +536,10 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.PollIntervalSeconds != nil && *req.PollIntervalSeconds < 0 {
 		http.Error(w, "poll interval must not be negative", http.StatusBadRequest)
+		return
+	}
+	if req.ArtRelay != nil && !config.ValidArtRelay(*req.ArtRelay) {
+		http.Error(w, fmt.Sprintf("unknown art relay %q", *req.ArtRelay), http.StatusBadRequest)
 		return
 	}
 	s.saveMu.Lock()
@@ -561,6 +570,11 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.PollIntervalSeconds != nil && *req.PollIntervalSeconds > 0 {
 		merged.General.PollIntervalSeconds = *req.PollIntervalSeconds
+	}
+	// the art relay is a select in the ui, so an included field always carries
+	// a valid backend; pointer semantics keep an omitted one untouched
+	if req.ArtRelay != nil {
+		merged.General.ArtRelay = req.ArtRelay
 	}
 	if err := s.settings.Set(merged); err != nil {
 		s.log.Error("save general settings", "error", err)

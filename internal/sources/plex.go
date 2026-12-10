@@ -91,12 +91,22 @@ func NewPlex(cfg *config.Config, log *slog.Logger) *PlexSource {
 	return &PlexSource{
 		cfg:         cfg,
 		client:      &http.Client{Timeout: 10 * time.Second},
-		relay:       artrelay.New("", log),
+		relay:       newArtRelay(cfg.ArtRelay, log),
 		log:         log,
 		artCache:    make(map[string]artEntry),
 		lanHosts:    make(map[string]bool),
 		fetchFailed: make(map[string]time.Time),
 	}
+}
+
+// newArtRelay builds the artwork relay for the configured backend. "off"
+// disables relaying and returns nil; resolveArtwork then keeps handing out the
+// lan url. The relay is built once here, so backend changes apply on restart.
+func newArtRelay(mode string, log *slog.Logger) *artrelay.Relay {
+	if mode == "off" {
+		return nil
+	}
+	return artrelay.New(mode, "", log)
 }
 
 func (s *PlexSource) Healthy() bool {

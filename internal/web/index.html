@@ -637,6 +637,15 @@
               <input id="cfg-poll-interval" type="number" min="1" step="1">
             </div>
           </div>
+          <div class="field">
+            <label for="cfg-art-relay">art relay</label>
+            <select id="cfg-art-relay">
+              <option value="off">off</option>
+              <option value="pomf">pomf.lain.la</option>
+              <option value="litterbox">litterbox (catbox)</option>
+            </select>
+            <div class="hint">uploads artwork from lan-only media servers to a public temp host so discord can load it; litterbox deletes files after 72 hours</div>
+          </div>
           <details id="advanced-details">
             <summary>advanced</summary>
             <div class="hint">leave these alone unless you know what you're doing. the defaults are required by the shipped discord app, wrong values will break login or presence.</div>
@@ -1185,6 +1194,7 @@
     $("cfg-plex-url").value = c.plexUrl || "";
     $("cfg-plex-username").value = c.plexUsername || "";
     $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
+    $("cfg-art-relay").value = c.artRelay || defaults.artRelay || "pomf";
     $("cfg-jf-show-progress").checked = !!c.showProgress;
     $("cfg-jf-show-paused").checked = !!c.showPaused;
     // empty means "default lines", so the inputs show the default template
@@ -1234,6 +1244,7 @@
       discordRedirectUri: $("cfg-redirect-uri").value.trim(),
       discordScopes: $("cfg-scopes").value.trim(),
       activityName: $("cfg-activity-name").value.trim(),
+      artRelay: $("cfg-art-relay").value,
     };
     const pi = $("cfg-poll-interval").value.trim();
     if (pi !== "") body.pollIntervalSeconds = parseInt(pi, 10);

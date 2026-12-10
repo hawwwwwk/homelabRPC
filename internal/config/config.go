@@ -48,6 +48,9 @@ const (
 	DefaultListenHover           = "off"
 	// the cover badge preference: "off", "logo", "pause" or "playpause"
 	DefaultBadgeMode = "pause"
+	// where artwork from lan-only media servers is uploaded so discord can
+	// fetch it: "pomf", "litterbox" or "off"
+	DefaultArtRelay = "pomf"
 	// the web ui shows these as the default template text; saving them
 	// unchanged maps back to an empty template so media without the
 	// placeholders (e.g. movies) keep their empty default lines
@@ -84,8 +87,12 @@ type Config struct {
 	PlexToken             string // plex auth token, sent as the X-Plex-Token header
 	PlexUsername          string
 	PublicArtURL          string // public base url of this server, for padded artwork
-	PollInterval          time.Duration
-	Debug                 bool
+	// where artwork from lan-only media servers is uploaded so discord can
+	// fetch it: "pomf", "litterbox" or "off". read once at startup (the relay
+	// is built with the source), so changes apply on restart.
+	ArtRelay     string
+	PollInterval time.Duration
+	Debug        bool
 
 	// toggleMu guards the presence toggles and the cover badge mode below:
 	// the web ui rewrites them at runtime while the poll loop reads them,
@@ -142,6 +149,7 @@ func Load() (*Config, error) {
 		PlexToken:             os.Getenv("PLEX_TOKEN"),
 		PlexUsername:          os.Getenv("PLEX_USERNAME"),
 		PublicArtURL:          strings.TrimRight(os.Getenv("PUBLIC_ART_URL"), "/"),
+		ArtRelay:              env("ART_RELAY", DefaultArtRelay),
 		PollInterval:          time.Duration(envInt("POLL_INTERVAL_SECONDS", DefaultPollIntervalSeconds)) * time.Second,
 		Debug:                 env("DISCORD_DEBUG", "0") == "1",
 		ShowProgress:          envBool("SHOW_PROGRESS", true),
@@ -208,6 +216,11 @@ func (c *Config) SetBadgeMode(mode string) {
 // ValidBadgeMode reports whether mode is one of the known cover badge modes.
 func ValidBadgeMode(mode string) bool {
 	return mode == "off" || mode == "logo" || mode == "pause" || mode == "playpause"
+}
+
+// ValidArtRelay reports whether mode is one of the known art relay backends.
+func ValidArtRelay(mode string) bool {
+	return mode == "off" || mode == "pomf" || mode == "litterbox"
 }
 
 // Formats returns the four presence line templates under the config lock.

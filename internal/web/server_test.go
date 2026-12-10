@@ -319,6 +319,62 @@ func TestHandleConfigPostBlankClears(t *testing.T) {
 	}
 }
 
+// TestHandleConfigArtRelayRoundTrip checks the art relay backend is served to
+// the ui (with its default) and merges into stored settings on save, rejecting
+// anything the config validator does not know.
+func TestHandleConfigArtRelayRoundTrip(t *testing.T) {
+	cfg := &config.Config{ArtRelay: "litterbox"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan struct{}, 1)
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+	srv.OnRestart(func() { restarted <- struct{}{} })
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.ArtRelay != "litterbox" {
+		t.Errorf("artRelay = %q; want litterbox", v.ArtRelay)
+	}
+	if v.Defaults.ArtRelay != config.DefaultArtRelay {
+		t.Errorf("defaults.artRelay = %q; want %q", v.Defaults.ArtRelay, config.DefaultArtRelay)
+	}
+
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(`{"artRelay":"off"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; want 200", rec.Code)
+	}
+	got := prefs.Get().General
+	if got.ArtRelay == nil || *got.ArtRelay != "off" {
+		t.Errorf("stored art_relay = %v; want \"off\"", got.ArtRelay)
+	}
+	select {
+	case <-restarted:
+	case <-time.After(2 * time.Second):
+		t.Error("restart callback not fired after save")
+	}
+
+	// an unknown backend is refused and leaves settings untouched
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(`{"artRelay":"catbox"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d; want 400 for an unknown backend", rec.Code)
+	}
+	got = prefs.Get().General
+	if got.ArtRelay == nil || *got.ArtRelay != "off" {
+		t.Errorf("stored art_relay = %v; want \"off\" (invalid save must not touch it)", got.ArtRelay)
+	}
+}
+
 // TestHandleSettingsSavesNamesLive checks that per-source name overrides are
 // persisted and applied to the running config, that a name-only save leaves
 // the stored artwork preference alone, and that blank names keep the current.
