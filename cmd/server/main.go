@@ -36,9 +36,10 @@ func main() {
 		os.Exit(1)
 	}
 	prefs.Get().General.Apply(cfg)
+	// an incomplete config is not fatal: the page serves and its "please
+	// fix" cards walk the user through whatever is missing
 	if err := cfg.Validate(); err != nil {
-		log.Error("config", "error", err)
-		os.Exit(1)
+		log.Warn("incomplete config", "error", err)
 	}
 	if cfg.Debug {
 		log = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{

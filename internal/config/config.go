@@ -383,10 +383,9 @@ func DefaultRedirectURI(listenAddr string) string {
 // long as the values are configured through the web UI. At least one media
 // server has to be fully configured: either jellyfin (url + api key) or plex
 // (url + token).
-// Validate reports settings the app cannot run without. the client secret is
-// one because the oauth flow needs it, but a media server is not: the web page
-// still serves and its "please fix" cards walk the user through connecting
-// one, and the poll loop skips sources that have no url and token.
+// Validate reports settings that are still missing and clamps the poll
+// interval. nothing it reports is fatal: the web page serves and its
+// "please fix" cards walk the user through whatever is left to set up.
 func (c *Config) Validate() error {
 	if c.DiscordClientSecret == "" {
 		return fmt.Errorf("missing required settings: DISCORD_CLIENT_SECRET")
