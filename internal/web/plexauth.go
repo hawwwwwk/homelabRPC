@@ -1,0 +1,263 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hawwwwwk/homelabRPC/internal/plexauth"
+)
+
+// plexAuthClient is the slice of plexauth the sign-in handlers need. It is an
+// interface so tests can inject a fake instead of calling the real plex.tv.
+type plexAuthClient interface {
+	CreatePin(ctx context.Context) (*plexauth.Pin, error)
+	PollPin(ctx context.Context, id int) (*plexauth.Pin, error)
+	FetchUser(ctx context.Context, token string) (*plexauth.User, error)
+	FetchResources(ctx context.Context, token string) ([]plexauth.Resource, error)
+}
+
+// plexSignIn holds the in-flight plex sign-in: the pending pin plus the
+// account token, user and discovered servers resolved once the pin is
+// authorized. Single-user state guarded by its own mutex.
+type plexSignIn struct {
+	mu      sync.Mutex
+	pin     *plexauth.Pin
+	token   string
+	user    *plexauth.User
+	servers []plexauth.Resource
+}
+
+// the sign-in status payload the ui polls. state is one of idle, pending,
+// authorized or expired.
+type plexSigninStatusView struct {
+	State   string          `json:"state"`
+	Code    string          `json:"code,omitempty"`
+	Link    string          `json:"link,omitempty"`
+	User    *plexSigninUser `json:"user,omitempty"`
+	Servers []plexSigninSvc `json:"servers,omitempty"`
+}
+
+type plexSigninUser struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+type plexSigninSvc struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	URI      string `json:"uri"`
+	Owned    bool   `json:"owned"`
+	Selected bool   `json:"selected"`
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// handlePlexSigninStart creates a new pin and hands the code + link to the ui.
+// any previous sign-in state is discarded so a re-start always begins fresh.
+func (s *Server) handlePlexSigninStart(w http.ResponseWriter, r *http.Request) {
+	if s.plexAuth == nil {
+		http.Error(w, "plex sign in is not available", http.StatusServiceUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	pin, err := s.plexAuth.CreatePin(ctx)
+	if err != nil {
+		s.log.Warn("plex create pin", "error", err)
+		http.Error(w, "could not start plex sign in: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	s.sign.mu.Lock()
+	s.sign.pin = pin
+	s.sign.token = ""
+	s.sign.user = nil
+	s.sign.servers = nil
+	s.sign.mu.Unlock()
+	writeJSON(w, map[string]string{"code": pin.Code, "link": pin.Link})
+}
+
+// handlePlexSigninStatus polls the pending pin. once it is authorized the
+// account and its servers are resolved and cached, so later polls return the
+// ready state without hitting plex.tv again.
+func (s *Server) handlePlexSigninStatus(w http.ResponseWriter, r *http.Request) {
+	if s.plexAuth == nil {
+		http.Error(w, "plex sign in is not available", http.StatusServiceUnavailable)
+		return
+	}
+	s.sign.mu.Lock()
+	defer s.sign.mu.Unlock()
+
+	// already resolved: hand back the cached result
+	if s.sign.token != "" {
+		writePlexSigninAuthorized(w, s.sign, s.cfg.PlexURL)
+		return
+	}
+	if s.sign.pin == nil {
+		writeJSON(w, plexSigninStatusView{State: "idle"})
+		return
+	}
+
+	pin, err := s.plexAuth.PollPin(r.Context(), s.sign.pin.ID)
+	if err != nil {
+		s.log.Warn("plex poll pin", "error", err)
+		http.Error(w, "could not check plex sign in", http.StatusBadGateway)
+		return
+	}
+	s.sign.pin = pin
+	if pin.Expired {
+		writeJSON(w, plexSigninStatusView{State: "expired", Code: pin.Code})
+		return
+	}
+	if pin.AuthToken == "" {
+		writeJSON(w, plexSigninStatusView{State: "pending", Code: pin.Code, Link: pin.Link})
+		return
+	}
+
+	// authorized: resolve the account and its servers. if a fetch fails the
+	// token stays unset so the next poll retries against the same pin.
+	user, err := s.plexAuth.FetchUser(r.Context(), pin.AuthToken)
+	if err != nil {
+		s.log.Warn("plex fetch user", "error", err)
+		http.Error(w, "signed in, but could not load the plex account: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	servers, err := s.plexAuth.FetchResources(r.Context(), pin.AuthToken)
+	if err != nil {
+		s.log.Warn("plex fetch resources", "error", err)
+		http.Error(w, "signed in, but could not list plex servers: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	s.sign.token = pin.AuthToken
+	s.sign.user = user
+	s.sign.servers = servers
+	writePlexSigninAuthorized(w, s.sign, s.cfg.PlexURL)
+}
+
+// writePlexSigninAuthorized renders the resolved account + server list. owned
+// servers come first, and the one matching the currently configured url is
+// flagged so the ui can pre-select it.
+func writePlexSigninAuthorized(w http.ResponseWriter, sign *plexSignIn, currentURL string) {
+	v := plexSigninStatusView{State: "authorized"}
+	if sign.user != nil {
+		name := sign.user.Username
+		if name == "" {
+			name = sign.user.Email
+		}
+		v.User = &plexSigninUser{Name: name, Email: sign.user.Email}
+	}
+	servers := make([]plexauth.Resource, len(sign.servers))
+	copy(servers, sign.servers)
+	sort.SliceStable(servers, func(i, j int) bool {
+		if servers[i].Owned != servers[j].Owned {
+			return servers[i].Owned
+		}
+		return servers[i].Name < servers[j].Name
+	})
+	current := strings.TrimRight(currentURL, "/")
+	for _, svc := range servers {
+		uri := svc.BestURI()
+		v.Servers = append(v.Servers, plexSigninSvc{
+			ID:       svc.ClientIdentifier,
+			Name:     svc.Name,
+			URI:      uri,
+			Owned:    svc.Owned,
+			Selected: current != "" && strings.TrimRight(uri, "/") == current,
+		})
+	}
+	writeJSON(w, v)
+}
+
+// handlePlexSigninSelect persists the chosen server's url and token to
+// settings.json, then restarts so the poller picks them up.
+func (s *Server) handlePlexSigninSelect(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Server string `json:"server"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil || req.Server == "" {
+		http.Error(w, "pick a server", http.StatusBadRequest)
+		return
+	}
+
+	// copy the chosen resource and the account token out of the sign-in state
+	s.sign.mu.Lock()
+	var chosen *plexauth.Resource
+	var accountToken string
+	if s.sign.token != "" {
+		accountToken = s.sign.token
+		for i := range s.sign.servers {
+			if s.sign.servers[i].ClientIdentifier == req.Server {
+				chosen = &s.sign.servers[i]
+				break
+			}
+		}
+	}
+	s.sign.mu.Unlock()
+
+	if chosen == nil {
+		http.Error(w, "sign in first, then pick a server", http.StatusBadRequest)
+		return
+	}
+	uri := chosen.BestURI()
+	if uri == "" {
+		http.Error(w, "that server has no reachable address", http.StatusBadRequest)
+		return
+	}
+	token := chosen.Token(accountToken)
+
+	s.saveMu.Lock()
+	merged := s.settings.Get()
+	merged.General.PlexURL = strings.TrimRight(uri, "/")
+	merged.General.PlexToken = token
+	err := s.settings.Set(merged)
+	savedURL := merged.General.PlexURL
+	s.saveMu.Unlock()
+	if err != nil {
+		s.log.Error("save plex settings", "error", err)
+		http.Error(w, "could not save settings", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, map[string]string{"status": "saved"})
+	if s.restart != nil {
+		s.log.Info("plex server selected, restarting", "url", savedURL)
+		go s.restart()
+	}
+}
+
+// handlePlexSignout clears the stored plex url and token, then restarts.
+func (s *Server) handlePlexSignout(w http.ResponseWriter, r *http.Request) {
+	s.saveMu.Lock()
+	merged := s.settings.Get()
+	merged.General.PlexToken = ""
+	merged.General.PlexURL = ""
+	err := s.settings.Set(merged)
+	s.saveMu.Unlock()
+	if err != nil {
+		s.log.Error("save plex settings", "error", err)
+		http.Error(w, "could not save settings", http.StatusInternalServerError)
+		return
+	}
+	// drop any in-flight sign-in state too
+	s.sign.mu.Lock()
+	s.sign.pin = nil
+	s.sign.token = ""
+	s.sign.user = nil
+	s.sign.servers = nil
+	s.sign.mu.Unlock()
+
+	writeJSON(w, map[string]string{"status": "saved"})
+	if s.restart != nil {
+		s.log.Info("plex signed out, restarting")
+		go s.restart()
+	}
+}

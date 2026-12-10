@@ -223,7 +223,7 @@
   .fmt-legend .legend-title { font-weight: bold; margin-bottom: .2rem; }
   .legend-row { display: flex; gap: .4rem; align-items: baseline; margin: .12rem 0; }
   .legend-row code { flex: none; min-width: 7em; }
-  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg { text-align: center; margin-top: .5rem; }
+  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg { text-align: center; margin-top: .5rem; }
   /* 7.css hides the real checkbox and paints the box on input+label; keep
      that pairing but stop .field label from forcing it to a block */
   .field input[type="checkbox"] + label { display: inline-flex; margin-bottom: 0; }
@@ -240,12 +240,22 @@
   /* 7.css parks the checkmark at top:0 which sits ~1px low in the box */
   .toggle-row input[type="checkbox"]:checked + label::after { top: -1px; }
   .save-hint { text-align: center; color: #c0392b; }
+  /* plex sign in: the pairing code is large monospace so it is easy to read
+     out or type into plex.tv */
+  .plex-code {
+    font: 1.4em/1.2 ui-monospace, Consolas, monospace;
+    letter-spacing: .12em;
+    text-align: center;
+    margin: .35rem 0;
+    user-select: all;
+  }
+  .field select { width: 100%; box-sizing: border-box; }
 </style>
 </head>
 <body>
 <main class="window glass active">
   <div class="title-bar">
-    <h1 class="title-bar-text">homelab rpc</h1>
+    <h1 class="title-bar-text">homelabRPC</h1>
   </div>
   <div class="window-body has-space">
     <fieldset>
@@ -410,7 +420,7 @@
                   </div>
                 </div>
                 <div class="fmt-legend">
-                  <div class="legend-title">placeholders</div>
+                  <div class="legend-title">legend</div>
                   <div class="legend-row"><code>{title}</code><span>show / movie / track name</span></div>
                   <div class="legend-row"><code>{season}</code><span>season number</span></div>
                   <div class="legend-row"><code>{episode}</code><span>episode number</span></div>
@@ -470,7 +480,7 @@
                   </div>
                 </div>
                 <div class="fmt-legend">
-                  <div class="legend-title">placeholders</div>
+                  <div class="legend-title">legend</div>
                   <div class="legend-row"><code>{title}</code><span>track name</span></div>
                   <div class="legend-row"><code>{artists}</code><span>artist list</span></div>
                   <div class="legend-row"><code>{album}</code><span>album name</span></div>
@@ -515,19 +525,46 @@
             <span id="plex-text">{{if eq .PlexState "ok"}}reachable{{else if eq .PlexState "warn"}}checking...{{else}}unreachable{{end}}</span>
           </div>
           {{else}}
-          <div class="hint">plex is not configured; add the server url and token under connection</div>
+          <div class="hint">plex is not configured; sign in under connection to link your account</div>
           {{end}}
           <details id="plex-conn-details">
             <summary>connection</summary>
             <div class="has-space">
               <div class="field">
-                <label for="cfg-plex-url">plex url</label>
-                <input id="cfg-plex-url" type="text" autocomplete="off" spellcheck="false">
+                <label>plex account</label>
+                <div class="hint">sign in with plex to find your servers automatically, or set the url manually below</div>
+                <div class="save-row">
+                  <button id="plex-signin-start" type="button" class="default">sign in with plex</button>
+                  {{if .PlexConfigured}}
+                  <button id="plex-signout" type="button">sign out</button>
+                  {{end}}
+                </div>
+                <div id="plex-signin-msg" style="display:none"></div>
+              </div>
+              <div id="plex-signin-pending" style="display:none">
+                <div class="hint">enter this code at plex, or open the link:</div>
+                <div class="plex-code" id="plex-signin-code"></div>
+                <div class="save-row">
+                  <button id="plex-signin-open" type="button" class="default">open plex.tv</button>
+                </div>
+                <div class="hint" id="plex-signin-pending-msg" style="text-align:center">waiting for you to approve...</div>
+              </div>
+              <div id="plex-signin-authorized" style="display:none">
+                <div class="hint" id="plex-signin-user"></div>
+                <div class="field">
+                  <label for="plex-server-select">server</label>
+                  <select id="plex-server-select"></select>
+                  <div class="hint" id="plex-server-uri"></div>
+                </div>
+                <div class="save-row">
+                  <button id="plex-signin-connect" type="button" class="default" disabled>connect</button>
+                </div>
+                <div id="plex-signin-connect-msg" style="display:none"></div>
               </div>
               <div class="field">
-                <label for="cfg-plex-token">plex token</label>
-                <input id="cfg-plex-token" type="password" autocomplete="new-password">
-                <div class="hint" id="cfg-plex-token-hint"></div>
+                <label for="cfg-plex-url">plex url</label>
+                <input id="cfg-plex-url" type="text" autocomplete="off" spellcheck="false">
+                <div class="hint">set by sign in above; edit only to override</div>
               </div>
               <div class="field">
                 <label for="cfg-plex-username">plex username</label>
@@ -538,7 +575,7 @@
                 <button id="plex-conn-save" type="button" class="default">save</button>
               </div>
               <div id="plex-conn-msg" style="display:none"></div>
-              <div class="hint save-hint">saving restarts the server, blank token keeps the current one</div>
+              <div class="hint save-hint">saving restarts the server</div>
             </div>
           </details>
           <details id="plex-watch-details" open>
@@ -903,11 +940,11 @@
     waitRestart($("jf-conn-msg"));
   });
 
-  // same deal for plex: connection fields save through /api/config
+  // same deal for plex: the url/username overrides save through /api/config;
+  // the token is only ever set by the sign-in flow above
   $("plex-conn-save").addEventListener("click", async () => {
     const body = {
       plexUrl: $("cfg-plex-url").value.trim(),
-      plexToken: $("cfg-plex-token").value,
       plexUsername: $("cfg-plex-username").value.trim(),
     };
     try {
@@ -926,6 +963,173 @@
     }
     waitRestart($("plex-conn-msg"));
   });
+
+  // plex sign in: pin flow. the page asks the server for a code, shows it so
+  // the user can approve it at plex.tv, then polls until the account is
+  // authorized and a server is picked. all state lives on the server, so this
+  // just mirrors it and can resume after a reload.
+  const plexUI = {
+    start: $("plex-signin-start"),
+    signout: $("plex-signout"),
+    msg: $("plex-signin-msg"),
+    pending: $("plex-signin-pending"),
+    code: $("plex-signin-code"),
+    open: $("plex-signin-open"),
+    pendingMsg: $("plex-signin-pending-msg"),
+    authorized: $("plex-signin-authorized"),
+    user: $("plex-signin-user"),
+    serverSelect: $("plex-server-select"),
+    serverUri: $("plex-server-uri"),
+    connect: $("plex-signin-connect"),
+    connectMsg: $("plex-signin-connect-msg"),
+  };
+  let plexServersById = {};
+  let plexSignInLink = "";
+  let plexPollTimer = null;
+
+  function plexStopPolling() {
+    if (plexPollTimer) { clearTimeout(plexPollTimer); plexPollTimer = null; }
+  }
+  function plexSetLink(link) {
+    plexSignInLink = link || "";
+  }
+  function plexShowPending() {
+    plexStopPolling();
+    plexUI.pending.style.display = "";
+    plexUI.authorized.style.display = "none";
+    plexUI.start.disabled = true;
+    plexUI.pendingMsg.textContent = "waiting for you to approve...";
+  }
+  function plexShowAuthorized(v) {
+    plexStopPolling();
+    plexUI.pending.style.display = "none";
+    plexUI.authorized.style.display = "";
+    plexUI.start.disabled = true;
+    const u = v.user ? (v.user.name || v.user.email) : "";
+    plexUI.user.textContent = u ? "signed in as " + u : "";
+    plexUI.serverSelect.replaceChildren();
+    plexServersById = {};
+    for (const svc of (v.servers || [])) {
+      plexServersById[svc.id] = svc;
+      const opt = document.createElement("option");
+      opt.value = svc.id;
+      opt.textContent = svc.name + (svc.owned ? "" : " (shared)");
+      if (svc.selected) opt.selected = true;
+      plexUI.serverSelect.append(opt);
+    }
+    plexUI.connect.disabled = (v.servers || []).length === 0;
+    plexUpdateServerUri();
+  }
+  function plexShowExpired() {
+    plexStopPolling();
+    plexUI.pending.style.display = "";
+    plexUI.authorized.style.display = "none";
+    plexUI.start.disabled = false;
+    plexUI.pendingMsg.textContent = "that code expired, start a new sign in";
+  }
+  function plexUpdateServerUri() {
+    const svc = plexServersById[plexUI.serverSelect.value];
+    plexUI.serverUri.textContent = svc && svc.uri ? svc.uri : "";
+  }
+
+  async function plexPollSignIn() {
+    let v = null;
+    try {
+      const r = await fetch("/api/plex/signin/status", {cache: "no-store"});
+      if (r.ok) v = await r.json();
+    } catch (e) { /* transient, keep polling */ }
+    if (!v) { plexPollTimer = setTimeout(plexPollSignIn, 2000); return; }
+    if (v.state === "pending") {
+      plexUI.code.textContent = v.code;
+      plexSetLink(v.link);
+      plexPollTimer = setTimeout(plexPollSignIn, 2000);
+    } else if (v.state === "authorized") {
+      plexShowAuthorized(v);
+    } else if (v.state === "expired") {
+      plexShowExpired();
+    }
+    // idle: nothing in flight, leave the current view alone
+  }
+
+  plexUI.open.addEventListener("click", () => {
+    if (plexSignInLink) window.open(plexSignInLink, "_blank", "noopener");
+  });
+
+  plexUI.start.addEventListener("click", async () => {
+    plexUI.start.disabled = true;
+    plexUI.msg.style.display = "none";
+    try {
+      const r = await fetch("/api/plex/signin", {method: "POST"});
+      if (!r.ok) {
+        showMsg(plexUI.msg, await r.text(), false);
+        plexUI.start.disabled = false;
+        return;
+      }
+      const v = await r.json();
+      plexUI.code.textContent = v.code;
+      plexSetLink(v.link);
+      plexShowPending();
+      plexPollTimer = setTimeout(plexPollSignIn, 1500);
+    } catch (e) {
+      showMsg(plexUI.msg, "could not start plex sign in", false);
+      plexUI.start.disabled = false;
+    }
+  });
+
+  plexUI.serverSelect.addEventListener("change", plexUpdateServerUri);
+
+  plexUI.connect.addEventListener("click", async () => {
+    const server = plexUI.serverSelect.value;
+    if (!server) return;
+    plexUI.connect.disabled = true;
+    try {
+      const r = await fetch("/api/plex/signin/select", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({server}),
+      });
+      if (!r.ok) {
+        showMsg(plexUI.connectMsg, await r.text(), false);
+        plexUI.connect.disabled = false;
+        return;
+      }
+      waitRestart(plexUI.connectMsg);
+    } catch (e) {
+      showMsg(plexUI.connectMsg, "could not save, server unreachable", false);
+      plexUI.connect.disabled = false;
+    }
+  });
+
+  if (plexUI.signout) {
+    plexUI.signout.addEventListener("click", async () => {
+      try {
+        const r = await fetch("/api/plex/signout", {method: "POST"});
+        if (!r.ok) { showMsg(plexUI.msg, await r.text(), false); return; }
+      } catch (e) {
+        showMsg(plexUI.msg, "could not sign out", false);
+        return;
+      }
+      waitRestart(plexUI.msg);
+    });
+  }
+
+  // resume an in-flight sign in after a reload: the pending pin lives on the
+  // server, so a fresh page can pick the flow back up instead of losing the code
+  (async () => {
+    try {
+      const r = await fetch("/api/plex/signin/status", {cache: "no-store"});
+      if (!r.ok) return;
+      const v = await r.json();
+      if (v.state === "pending") {
+        plexUI.code.textContent = v.code;
+        plexSetLink(v.link);
+        plexShowPending();
+        plexPollTimer = setTimeout(plexPollSignIn, 1500);
+      } else if (v.state === "authorized") {
+        plexShowAuthorized(v);
+      }
+    } catch (e) { /* no pending sign in */ }
+  })();
 
   // config is loaded once on page open because the name fields live in the
   // source sections (open by default), secrets are never sent by the server
@@ -954,10 +1158,6 @@
     $("cfg-jellyfin-username").value = c.jellyfinUsername || "";
     $("cfg-plex-url").value = c.plexUrl || "";
     $("cfg-plex-username").value = c.plexUsername || "";
-    $("cfg-plex-token").placeholder = c.plexTokenSet ? "•••••••• (already set)" : "not set";
-    $("cfg-plex-token-hint").textContent = c.plexTokenSet
-      ? "a token is stored; leave the field blank to keep it"
-      : "no token stored yet";
     $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
     $("cfg-jf-show-progress").checked = !!c.showProgress;
     $("cfg-jf-show-paused").checked = !!c.showPaused;

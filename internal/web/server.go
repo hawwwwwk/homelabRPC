@@ -37,6 +37,14 @@ type Server struct {
 	log      *slog.Logger
 	tmpl     *template.Template
 	saveMu   sync.Mutex // serializes merging, persisting and applying settings
+	// plexAuth drives the plex.tv pin sign-in flow. it is nil until the caller
+	// injects a client (see SetPlexAuth), so the sign-in endpoints report an
+	// error instead of crashing when plex auth was never wired up.
+	plexAuth plexAuthClient
+	// sign holds the in-flight plex sign-in: the pending pin plus the account
+	// token, user and discovered servers resolved once the pin is authorized.
+	// it is single-user state, guarded by its own mutex.
+	sign *plexSignIn
 	// restart is invoked after saving general config. env-level values can't
 	// be hot-swapped safely, so main cancels the context and docker restarts
 	// the container with the new settings.json overrides applied.
@@ -54,8 +62,13 @@ func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *s
 	if err != nil {
 		panic(err)
 	}
-	return &Server{cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl, startedAt: time.Now()}
+	return &Server{cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl, sign: &plexSignIn{}, startedAt: time.Now()}
 }
+
+// SetPlexAuth injects the plex.tv client used by the sign-in endpoints. It is
+// called from main once the stable client identifier has been loaded; leaving
+// it unset makes the sign-in endpoints report that plex auth is unavailable.
+func (s *Server) SetPlexAuth(c plexAuthClient) { s.plexAuth = c }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -73,6 +86,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/art-preview/{pref}", s.handleArtPreview)
 	mux.HandleFunc("GET /art/{id}", s.handleArt)
 	mux.HandleFunc("GET /art/plex/{ratingKey}", s.handlePlexArt)
+	mux.HandleFunc("POST /api/plex/signin", s.handlePlexSigninStart)
+	mux.HandleFunc("GET /api/plex/signin/status", s.handlePlexSigninStatus)
+	mux.HandleFunc("POST /api/plex/signin/select", s.handlePlexSigninSelect)
+	mux.HandleFunc("POST /api/plex/signout", s.handlePlexSignout)
 	return mux
 }
 

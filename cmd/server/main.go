@@ -12,6 +12,7 @@ import (
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 	"github.com/hawwwwwk/homelabRPC/internal/discord"
 	"github.com/hawwwwwk/homelabRPC/internal/presence"
+	"github.com/hawwwwwk/homelabRPC/internal/plexauth"
 	"github.com/hawwwwwk/homelabRPC/internal/settings"
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 	"github.com/hawwwwwk/homelabRPC/internal/tokens"
@@ -69,6 +70,14 @@ func main() {
 	go pollLoop(ctx, log, oauth, gw, jelly, plex, cfg)
 
 	webSrv := web.New(cfg, oauth, gw, jelly, plex, prefs, log)
+
+	// the plex sign-in flow needs a stable client identifier; if it can't be
+	// loaded the rest of the app still runs, just without plex sign in
+	if clientID, err := plexauth.LoadOrCreateClientID(cfg.DataDir); err != nil {
+		log.Warn("plex sign in disabled, could not load client id", "error", err)
+	} else {
+		webSrv.SetPlexAuth(plexauth.New(clientID))
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
