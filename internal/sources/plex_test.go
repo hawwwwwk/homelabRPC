@@ -301,8 +301,7 @@ func TestPlexArtworkRelay(t *testing.T) {
 	const relayURL = "https://relay.test/f/cover.png"
 	relaySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		relayUploads++
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"success":true,"files":[{"url":"` + relayURL + `"}]}`))
+		w.Write([]byte(relayURL))
 	}))
 	defer relaySrv.Close()
 
@@ -321,7 +320,7 @@ func TestPlexArtworkRelay(t *testing.T) {
 
 	cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token"}
 	source := NewPlex(cfg, slog.Default())
-	source.relay = artrelay.New("", relaySrv.URL, slog.Default())
+	source.relay = artrelay.New(relaySrv.URL, slog.Default())
 
 	np, err := source.Poll(t.Context())
 	if err != nil {
@@ -357,7 +356,7 @@ func TestPlexArtworkRelayFallback(t *testing.T) {
 
 	cfg := &config.Config{PlexURL: server.URL, PlexToken: "test-token"}
 	source := NewPlex(cfg, slog.Default())
-	source.relay = artrelay.New("", relaySrv.URL, slog.Default())
+	source.relay = artrelay.New(relaySrv.URL, slog.Default())
 
 	np, err := source.Poll(t.Context())
 	if err != nil {
@@ -555,9 +554,9 @@ func TestNewArtRelay(t *testing.T) {
 	if r := newArtRelay("off", slog.Default()); r != nil {
 		t.Errorf("newArtRelay(\"off\") = %v, want nil so the source keeps lan urls", r)
 	}
-	for _, mode := range []string{"", "pomf", "litterbox"} {
+	for _, mode := range []string{"", "litterbox"} {
 		if r := newArtRelay(mode, slog.Default()); r == nil {
-			t.Errorf("newArtRelay(%q) = nil, want a relay (empty defaults to pomf)", mode)
+			t.Errorf("newArtRelay(%q) = nil, want a relay (empty defaults to litterbox)", mode)
 		}
 	}
 }

@@ -13,90 +13,13 @@ import (
 	"time"
 )
 
-const fakePomfURL = "https://pomf.test/f/pzbj9gal.png"
-
-// pomfServer answers like the real instance: a multipart upload in, a json
-// result out. It checks the request shape and returns fakePomfURL.
-func pomfServer(t *testing.T, wantBody string) (*httptest.Server, *int) {
-	t.Helper()
-	var uploads int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		uploads++
-		if r.Method != http.MethodPost || r.URL.Path != "/upload.php" {
-			http.NotFound(w, r)
-			return
-		}
-		_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || params["boundary"] == "" {
-			t.Errorf("content type = %q, want multipart with boundary", r.Header.Get("Content-Type"))
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		mr := multipart.NewReader(r.Body, params["boundary"])
-		part, err := mr.NextPart()
-		if err != nil {
-			t.Errorf("multipart parse: %v", err)
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		if part.FormName() != "files[]" {
-			t.Errorf("form name = %q, want files[]", part.FormName())
-		}
-		if !strings.HasPrefix(part.FileName(), "cover-") {
-			t.Errorf("file name = %q, want a cover- name", part.FileName())
-		}
-		body, _ := io.ReadAll(part)
-		if wantBody != "" && string(body) != wantBody {
-			t.Errorf("body = %q, want %q", body, wantBody)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"success":true,"files":[{"url":"` + fakePomfURL + `"}]}`))
-	}))
-	return srv, &uploads
-}
-
-func TestRelayPublishAndCache(t *testing.T) {
-	srv, uploads := pomfServer(t, "fake-image-bytes")
-	defer srv.Close()
-
-	r := New("", srv.URL, slog.Default())
-	const key = "/library/items/12/poster.jpg"
-	url, err := r.Publish(context.Background(), key, []byte("fake-image-bytes"), "image/jpeg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if url != fakePomfURL {
-		t.Errorf("url = %q, want %q", url, fakePomfURL)
-	}
-	if *uploads != 1 {
-		t.Errorf("uploads = %d, want 1", *uploads)
-	}
-
-	cached, ok := r.Cached(key)
-	if !ok || cached != fakePomfURL {
-		t.Errorf("Cached = %q (ok %t), want %q", cached, ok, fakePomfURL)
-	}
-	if _, ok := r.Cached("/other"); ok {
-		t.Error("Cached hit for an unknown key")
-	}
-
-	// a publish after the cache expires hits the instance again. the real one
-	// dedupes by content hash and hands back the same url for unchanged art
-	if u2, err := r.Publish(context.Background(), key, []byte("fake-image-bytes"), "image/jpeg"); err != nil || u2 != fakePomfURL {
-		t.Errorf("re-publish = %q (err %v), want %q", u2, err, fakePomfURL)
-	}
-	if *uploads != 2 {
-		t.Errorf("uploads = %d, want 2", *uploads)
-	}
-}
-
 func TestRelayFailureBackoff(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "nope", http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
-	r := New("", srv.URL, slog.Default())
+	r := New(srv.URL, slog.Default())
 	if _, err := r.Publish(context.Background(), "k", []byte("x"), "image/png"); err == nil {
 		t.Fatal("expected an error from a failing host")
 	}
@@ -109,21 +32,6 @@ func TestRelayFailureBackoff(t *testing.T) {
 	// empty payloads never leave the process
 	if _, err := r.Publish(context.Background(), "k", nil, "image/png"); err == nil {
 		t.Error("expected an error for an empty payload")
-	}
-}
-
-func TestRelayBadResponse(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"success":false}`))
-	}))
-	defer srv.Close()
-
-	r := New("", srv.URL, slog.Default())
-	if _, err := r.Publish(context.Background(), "k", []byte("x"), "image/png"); err == nil {
-		t.Error("expected an error for an unsuccessful response")
-	}
-	if !r.Failed("k") {
-		t.Error("Failed = false after a bad response, want true")
 	}
 }
 
@@ -166,8 +74,8 @@ func litterboxServer(t *testing.T, wantBody string) (*httptest.Server, *int) {
 		if fields["reqtype"] != "fileupload" {
 			t.Errorf("reqtype = %q, want fileupload", fields["reqtype"])
 		}
-		if fields["time"] != "72h" {
-			t.Errorf("time = %q, want 72h", fields["time"])
+		if fields["time"] != "12h" {
+			t.Errorf("time = %q, want 12h", fields["time"])
 		}
 		if fileName == "" {
 			t.Error("no file part in the upload")
@@ -186,7 +94,7 @@ func TestRelayLitterboxPublishAndCache(t *testing.T) {
 	srv, uploads := litterboxServer(t, "fake-image-bytes")
 	defer srv.Close()
 
-	r := New(BackendLitterbox, srv.URL, slog.Default())
+	r := New(srv.URL, slog.Default())
 	const key = "/library/items/12/poster.jpg"
 	url, err := r.Publish(context.Background(), key, []byte("fake-image-bytes"), "image/jpeg")
 	if err != nil {
@@ -212,7 +120,7 @@ func TestRelayLitterboxErrorResponse(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := New(BackendLitterbox, srv.URL, slog.Default())
+	r := New(srv.URL, slog.Default())
 	if _, err := r.Publish(context.Background(), "k", []byte("x"), "image/png"); err == nil {
 		t.Error("expected an error for a non-url response")
 	}
@@ -225,7 +133,7 @@ func TestRelayLitterboxErrorResponse(t *testing.T) {
 }
 
 func TestRelayCacheExpiry(t *testing.T) {
-	r := New("", "", slog.Default())
+	r := New("", slog.Default())
 	r.mu.Lock()
 	r.cache["k"] = relayEntry{url: "http://example.invalid/k", expires: time.Now().Add(-time.Hour)}
 	r.mu.Unlock()

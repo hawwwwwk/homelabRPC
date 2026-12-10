@@ -49,8 +49,8 @@ const (
 	// the cover badge preference: "off", "logo", "pause" or "playpause"
 	DefaultBadgeMode = "pause"
 	// where artwork from lan-only media servers is uploaded so discord can
-	// fetch it: "pomf", "litterbox" or "off"
-	DefaultArtRelay = "pomf"
+	// fetch it: "litterbox" or "off"
+	DefaultArtRelay = "litterbox"
 	// the web ui shows these as the default template text. saving them
 	// unchanged maps back to an empty template so media without the
 	// placeholders (e.g. movies) keep their empty default lines
@@ -88,8 +88,8 @@ type Config struct {
 	PlexUsername          string
 	PublicArtURL          string // public base url of this server, for padded artwork
 	// where artwork from lan-only media servers is uploaded so discord can
-	// fetch it: "pomf", "litterbox" or "off". read once at startup (the relay
-	// is built with the source), so changes apply on restart.
+	// fetch it: "litterbox" or "off". read once at startup (the relay is
+	// built with the source), so changes apply on restart.
 	ArtRelay     string
 	PollInterval time.Duration
 	Debug        bool
@@ -220,7 +220,7 @@ func ValidBadgeMode(mode string) bool {
 
 // ValidArtRelay reports whether mode is one of the known art relay backends.
 func ValidArtRelay(mode string) bool {
-	return mode == "off" || mode == "pomf" || mode == "litterbox"
+	return mode == "off" || mode == "litterbox"
 }
 
 // Formats returns the four presence line templates under the config lock.

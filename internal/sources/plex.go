@@ -99,14 +99,14 @@ func NewPlex(cfg *config.Config, log *slog.Logger) *PlexSource {
 	}
 }
 
-// newArtRelay builds the artwork relay for the configured backend. "off"
-// disables relaying and returns nil, so resolveArtwork keeps handing out the
-// lan url. The relay is built once here, so backend changes apply on restart.
+// newArtRelay builds the litterbox artwork relay. "off" disables relaying and
+// returns nil, so resolveArtwork keeps handing out the lan url. The relay is
+// built once here, so config changes apply on restart.
 func newArtRelay(mode string, log *slog.Logger) *artrelay.Relay {
 	if mode == "off" {
 		return nil
 	}
-	return artrelay.New(mode, "", log)
+	return artrelay.New("", log)
 }
 
 func (s *PlexSource) Healthy() bool {

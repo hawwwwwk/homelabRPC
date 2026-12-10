@@ -575,16 +575,6 @@
                 <input id="cfg-plex-username" type="text" autocomplete="off" spellcheck="false">
                 <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
               </div>
-              <div class="field">
-                <label for="cfg-art-relay">art relay</label>
-                <select id="cfg-art-relay">
-                  <option value="off">off</option>
-                  <option value="pomf">pomf.lain.la</option>
-                  <option value="litterbox">litterbox (catbox)</option>
-                </select>
-                <div class="hint">uploads artwork from lan-only plex servers to a public temp host so discord can load it</div>
-                <div class="hint">litterbox deletes files after 72 hours</div>
-              </div>
               <div class="save-row">
                 <button id="plex-conn-save" type="button" class="default">save</button>
               </div>
@@ -646,6 +636,14 @@
               <button type="button" class="reset-btn" data-reset="cfg-poll-interval" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
               <input id="cfg-poll-interval" type="number" min="1" step="1">
             </div>
+          </div>
+          <div class="field">
+            <label for="cfg-art-relay">art relay</label>
+            <select id="cfg-art-relay">
+              <option value="off">off</option>
+              <option value="litterbox">litterbox (catbox)</option>
+            </select>
+            <div class="hint">uploads artwork from lan-only plex servers to a public temp host so discord can load it, litterbox deletes files after 12 hours</div>
           </div>
           <details id="advanced-details">
             <summary>advanced</summary>
@@ -960,7 +958,6 @@
     const body = {
       plexUrl: $("cfg-plex-url").value.trim(),
       plexUsername: $("cfg-plex-username").value.trim(),
-      artRelay: $("cfg-art-relay").value,
     };
     try {
       const r = await fetch("/api/config", {
@@ -1196,7 +1193,7 @@
     $("cfg-plex-url").value = c.plexUrl || "";
     $("cfg-plex-username").value = c.plexUsername || "";
     $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
-    $("cfg-art-relay").value = c.artRelay || defaults.artRelay || "pomf";
+    $("cfg-art-relay").value = c.artRelay || defaults.artRelay || "litterbox";
     $("cfg-jf-show-progress").checked = !!c.showProgress;
     $("cfg-jf-show-paused").checked = !!c.showPaused;
     // empty means "default lines", so the inputs show the default template
@@ -1246,6 +1243,7 @@
       discordRedirectUri: $("cfg-redirect-uri").value.trim(),
       discordScopes: $("cfg-scopes").value.trim(),
       activityName: $("cfg-activity-name").value.trim(),
+      artRelay: $("cfg-art-relay").value,
     };
     const pi = $("cfg-poll-interval").value.trim();
     if (pi !== "") body.pollIntervalSeconds = parseInt(pi, 10);

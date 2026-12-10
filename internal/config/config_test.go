@@ -86,7 +86,7 @@ func TestPresenceTogglesEnvOverride(t *testing.T) {
 	}
 }
 
-func TestArtRelayDefaultIsPomf(t *testing.T) {
+func TestArtRelayDefaultIsLitterbox(t *testing.T) {
 	os.Unsetenv("ART_RELAY")
 	c, err := Load()
 	if err != nil {
@@ -109,12 +109,12 @@ func TestArtRelayEnvOverride(t *testing.T) {
 }
 
 func TestValidArtRelay(t *testing.T) {
-	for _, mode := range []string{"off", "pomf", "litterbox"} {
+	for _, mode := range []string{"off", "litterbox"} {
 		if !ValidArtRelay(mode) {
 			t.Errorf("ValidArtRelay(%q) = false, want true", mode)
 		}
 	}
-	for _, mode := range []string{"", "OFF", "catbox", "imgur"} {
+	for _, mode := range []string{"", "OFF", "pomf", "catbox", "imgur"} {
 		if ValidArtRelay(mode) {
 			t.Errorf("ValidArtRelay(%q) = true, want false", mode)
 		}
