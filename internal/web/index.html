@@ -542,11 +542,15 @@
                 <div id="plex-signin-msg" style="display:none"></div>
               </div>
               <div id="plex-signin-pending" style="display:none">
-                <div class="hint">enter this code at plex, or open the link:</div>
-                <div class="plex-code" id="plex-signin-code"></div>
                 <div class="save-row">
                   <button id="plex-signin-open" type="button" class="default">open plex.tv</button>
                 </div>
+                <div class="hint" style="text-align:center">a plex tab will open; sign in there and approve this device, this page updates on its own</div>
+                <details id="plex-signin-code-details">
+                  <summary>the link did not work?</summary>
+                  <div class="plex-code" id="plex-signin-code"></div>
+                  <div class="hint">enter this code at plex.tv instead</div>
+                </details>
                 <div class="hint" id="plex-signin-pending-msg" style="text-align:center">waiting for you to approve...</div>
               </div>
               <div id="plex-signin-authorized" style="display:none">
@@ -986,6 +990,7 @@
   let plexServersById = {};
   let plexSignInLink = "";
   let plexPollTimer = null;
+  let plexPollFails = 0;
 
   function plexStopPolling() {
     if (plexPollTimer) { clearTimeout(plexPollTimer); plexPollTimer = null; }
@@ -997,6 +1002,7 @@
   }
   function plexShowPending() {
     plexStopPolling();
+    plexPollFails = 0;
     plexUI.pending.style.display = "";
     plexUI.authorized.style.display = "none";
     plexUI.start.disabled = true;
@@ -1036,11 +1042,29 @@
 
   async function plexPollSignIn() {
     let v = null;
+    let errMsg = "";
     try {
       const r = await fetch("/api/plex/signin/status", {cache: "no-store"});
-      if (r.ok) v = await r.json();
+      if (r.ok) {
+        v = await r.json();
+      } else {
+        errMsg = (await r.text()).trim() || "could not check plex sign in";
+      }
     } catch (e) { /* transient, keep polling */ }
-    if (!v) { plexPollTimer = setTimeout(plexPollSignIn, 2000); return; }
+    if (!v) {
+      plexPollFails++;
+      // after a few failed checks in a row, surface the error instead of
+      // waiting silently forever; keep polling in case it recovers
+      if (plexPollFails >= 3 && errMsg) {
+        plexUI.pendingMsg.textContent = errMsg;
+      }
+      plexPollTimer = setTimeout(plexPollSignIn, 2000);
+      return;
+    }
+    if (plexPollFails > 0) {
+      plexPollFails = 0;
+      plexUI.pendingMsg.textContent = "waiting for you to approve...";
+    }
     if (v.state === "pending") {
       plexUI.code.textContent = v.code;
       plexSetLink(v.link);

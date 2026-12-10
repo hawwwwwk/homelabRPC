@@ -124,11 +124,13 @@ func TestFetchResourcesFiltersServers(t *testing.T) {
 			t.Errorf("query = %s; want includeHttps and includeRelay", r.URL.RawQuery)
 		}
 		// one server (string provides), one shared provider (list provides),
-		// one non-server resource that must be filtered out
+		// one non-server resource that must be filtered out. the numeric port
+		// mirrors what plex.tv actually sends; a wrong port type used to fail
+		// the decode of the entire list.
 		_, _ = w.Write([]byte(`[
 			{"name":"Home","clientIdentifier":"home-1","provides":"server","owned":true,"accessToken":"srv-tok",
-			 "connections":[{"uri":"http://10.0.0.5:32400","local":true,"relay":false},
-			               {"uri":"https://relay.plex.direct:32400","local":false,"relay":true}]},
+			 "connections":[{"uri":"http://10.0.0.5:32400","port":32400,"local":true,"relay":false},
+			               {"uri":"https://relay.plex.direct:32400","port":"32400","local":false,"relay":true}]},
 			{"name":"Music","clientIdentifier":"music-1","provides":["server"],"owned":false},
 			{"name":"Movies","clientIdentifier":"movies-1","provides":"movies","owned":true}
 		]`))
@@ -174,6 +176,31 @@ func TestFlexStringsDecodesBothShapes(t *testing.T) {
 	}
 	if want := []string{"server"}; !reflect.DeepEqual([]string(w.Provides), want) {
 		t.Errorf("list form = %v; want %v", []string(w.Provides), want)
+	}
+}
+
+func TestFlexPortDecodesBothShapes(t *testing.T) {
+	type wrap struct {
+		Port flexPort `json:"port"`
+	}
+	var w wrap
+	if err := json.Unmarshal([]byte(`{"port":32400}`), &w); err != nil {
+		t.Fatal(err)
+	}
+	if w.Port != 32400 {
+		t.Errorf("number form = %d; want 32400", w.Port)
+	}
+	if err := json.Unmarshal([]byte(`{"port":"32400"}`), &w); err != nil {
+		t.Fatal(err)
+	}
+	if w.Port != 32400 {
+		t.Errorf("string form = %d; want 32400", w.Port)
+	}
+	if err := json.Unmarshal([]byte(`{"port":null}`), &w); err != nil {
+		t.Fatal(err)
+	}
+	if w.Port != 0 {
+		t.Errorf("null = %d; want 0", w.Port)
 	}
 }
 

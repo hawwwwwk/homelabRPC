@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -155,14 +156,47 @@ func (c *Client) FetchUser(ctx context.Context, token string) (*User, error) {
 	return &u, nil
 }
 
-// Connection is one published address of a plex server.
+// Connection is one published address of a plex server. plex returns port as
+// a number on some endpoints and a string on others, hence flexPort: a wrong
+// type here fails the decode of the whole resources list.
 type Connection struct {
-	URI      string `json:"uri"`
-	Protocol string `json:"protocol"`
-	Address  string `json:"address"`
-	Port     string `json:"port"`
-	Local    bool   `json:"local"`
-	Relay    bool   `json:"relay"`
+	URI      string   `json:"uri"`
+	Protocol string   `json:"protocol"`
+	Address  string   `json:"address"`
+	Port     flexPort `json:"port"`
+	Local    bool     `json:"local"`
+	Relay    bool     `json:"relay"`
+}
+
+// flexPort decodes a json port that arrives either as a number or as a quoted
+// number. an empty or unparseable value decodes to 0.
+type flexPort int
+
+func (p *flexPort) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || string(b) == "null" {
+		*p = 0
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(s))
+		if err != nil {
+			*p = 0
+			return nil
+		}
+		*p = flexPort(n)
+		return nil
+	}
+	var n int
+	if err := json.Unmarshal(b, &n); err != nil {
+		return err
+	}
+	*p = flexPort(n)
+	return nil
 }
 
 // flexStrings decodes a json field that plex returns either as a string or a
