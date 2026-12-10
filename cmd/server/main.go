@@ -11,6 +11,7 @@ import (
 
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 	"github.com/hawwwwwk/homelabRPC/internal/discord"
+	"github.com/hawwwwwk/homelabRPC/internal/plexauth"
 	"github.com/hawwwwwk/homelabRPC/internal/presence"
 	"github.com/hawwwwwk/homelabRPC/internal/settings"
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
@@ -57,6 +58,7 @@ func main() {
 	oauth := discord.NewOAuth(cfg, store, log)
 	gw := discord.NewGateway(oauth, cfg.DiscordClientID, cfg.Debug, log)
 	jelly := sources.NewJellyfin(cfg, log)
+	plex := sources.NewPlex(cfg, log)
 
 	if pref := prefs.Get().ArtPreference; pref != "" {
 		if err := jelly.SetArtPreference(pref); err != nil {
@@ -65,9 +67,17 @@ func main() {
 	}
 
 	go gw.Run(ctx)
-	go pollLoop(ctx, log, oauth, gw, jelly, cfg)
+	go pollLoop(ctx, log, oauth, gw, jelly, plex, cfg)
 
-	webSrv := web.New(cfg, oauth, gw, jelly, prefs, log)
+	webSrv := web.New(cfg, oauth, gw, jelly, plex, prefs, log)
+
+	// the plex sign-in flow needs a stable client identifier. if it can't be
+	// loaded the rest of the app still runs, just without plex sign in
+	if clientID, err := plexauth.LoadOrCreateClientID(cfg.DataDir); err != nil {
+		log.Warn("plex sign in disabled, could not load client id", "error", err)
+	} else {
+		webSrv.SetPlexAuth(plexauth.New(clientID))
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -75,7 +85,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	// saving general config cancels the context, which shuts the server down
-	// and exits; the container's restart policy brings it back with the new
+	// and exits. the container's restart policy brings it back with the new
 	// settings.json overrides applied
 	webSrv.OnRestart(stop)
 	go func() {
@@ -94,28 +104,40 @@ func main() {
 	// container restart policy brings us right back
 }
 
-func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, cfg *config.Config) {
+func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, plex *sources.PlexSource, cfg *config.Config) {
 	ticker := time.NewTicker(cfg.PollInterval)
 	defer ticker.Stop()
 	var imageURL, imageAsset string
 	var retryImageAt time.Time
-	// the badges are small-image overlays; like cover art they go through
+	// the badges are small-image overlays. like cover art they go through
 	// the media proxy, raw urls don't resolve
 	badges := []badgeAsset{
 		{url: cfg.PauseIconURL},
 		{url: cfg.PlayIconURL},
 		{url: cfg.JellyfinIconURL},
+		{url: cfg.PlexIconURL},
 	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			np, err := jelly.Poll(ctx)
-			if err != nil {
-				log.Warn("jellyfin poll", "error", err)
-				continue
+			// both sources are polled every tick. a failing one is skipped
+			// for this tick instead of clearing the presence
+			var jnp, pnp *sources.NowPlaying
+			if cfg.JellyfinURL != "" && cfg.JellyfinAPIKey != "" {
+				var err error
+				if jnp, err = jelly.Poll(ctx); err != nil {
+					log.Warn("jellyfin poll", "error", err)
+				}
 			}
+			if cfg.PlexURL != "" && cfg.PlexToken != "" {
+				var err error
+				if pnp, err = plex.Poll(ctx); err != nil {
+					log.Warn("plex poll", "error", err)
+				}
+			}
+			np := sources.SelectByPriority(jnp, pnp, cfg.PlaybackPriorityList())
 			if np == nil {
 				gw.SetActivity(nil)
 				continue
@@ -138,16 +160,17 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 				badges[i].resolve(ctx, oauth, log)
 			}
 			gw.SetActivity(presence.ForPlayback(cfg, np, imageAsset, presence.BadgeIcons{
-				Pause: badges[0].asset,
-				Play:  badges[1].asset,
-				Logo:  badges[2].asset,
+				Pause:    badges[0].asset,
+				Play:     badges[1].asset,
+				Logo:     badges[2].asset,
+				PlexLogo: badges[3].asset,
 			}))
 		}
 	}
 }
 
 // badgeAsset caches one resolved small-image badge. The urls come from config
-// and only change on restart, so one lookup per url is enough; failures retry
+// and only change on restart, so one lookup per url is enough. failures retry
 // after a minute.
 type badgeAsset struct {
 	url   string

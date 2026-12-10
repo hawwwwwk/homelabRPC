@@ -19,13 +19,14 @@ const defaultDiscordClientID = "1579962581974646997"
 // override with PAUSE_ICON_URL.
 const defaultPauseIconURL = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/pause.png"
 
-// defaultPlayIconURL and defaultJellyfinIconURL ship with the container too:
-// the play badge shown while playing in play/pause mode and the jellyfin logo
-// badge, also served from the repo's main branch. Override with PLAY_ICON_URL
-// and JELLYFIN_ICON_URL.
+// defaultPlayIconURL, defaultJellyfinIconURL and defaultPlexIconURL ship with
+// the container too: the play badge shown while playing in play/pause mode and
+// the jellyfin / plex logo badges, also served from the repo's main branch.
+// Override with PLAY_ICON_URL, JELLYFIN_ICON_URL and PLEX_ICON_URL.
 const (
 	defaultPlayIconURL     = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/play.png"
 	defaultJellyfinIconURL = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/jellyfin.png"
+	defaultPlexIconURL     = "https://raw.githubusercontent.com/hawwwwwk/homelabRPC/main/assets/plex.png"
 )
 
 // Version is the shipped client version, shown in the web ui. Bumped only
@@ -47,7 +48,10 @@ const (
 	DefaultListenHover           = "off"
 	// the cover badge preference: "off", "logo", "pause" or "playpause"
 	DefaultBadgeMode = "pause"
-	// the web ui shows these as the default template text; saving them
+	// where artwork from lan-only media servers is uploaded so discord can
+	// fetch it: "litterbox" or "off", opt-in so nothing uploads unless asked
+	DefaultArtRelay = "off"
+	// the web ui shows these as the default template text. saving them
 	// unchanged maps back to an empty template so media without the
 	// placeholders (e.g. movies) keep their empty default lines
 	DefaultWatchDetailsFormat  = "{title}"
@@ -55,6 +59,14 @@ const (
 	DefaultListenDetailsFormat = "{title}"
 	DefaultListenStateFormat   = "{artists} | {album}"
 )
+
+// DefaultPlaybackPriority is the shipped order of the four categories that
+// compete for the discord slot: jellyfin watching first, then jellyfin
+// listening, plex watching, plex listening. the web ui can reorder them at
+// runtime and the order persists in settings.json.
+func DefaultPlaybackPriority() []string {
+	return []string{"jellyfin_watch", "jellyfin_listen", "plex_watch", "plex_listen"}
+}
 
 type Config struct {
 	ListenAddr          string
@@ -66,6 +78,7 @@ type Config struct {
 	PauseIconURL        string // public image shown as the small image while paused
 	PlayIconURL         string // public play badge shown while playing in play/pause mode
 	JellyfinIconURL     string // public jellyfin logo badge
+	PlexIconURL         string // public plex logo badge
 	ActivityName        string
 	// nameMu guards the four per-source activity-name overrides below: the web
 	// ui rewrites them at runtime while the poll loop and status handlers read
@@ -78,29 +91,42 @@ type Config struct {
 	JellyfinURL           string
 	JellyfinAPIKey        string
 	JellyfinUsername      string
+	PlexURL               string   // first configured plex server, kept for single-server callers
+	PlexURLs              []string // all plex servers to read sessions from, PLEX_URL split on commas
+	PlexToken             string   // plex auth token, sent as the X-Plex-Token header
+	PlexUsername          string
 	PublicArtURL          string // public base url of this server, for padded artwork
-	PollInterval          time.Duration
-	Debug                 bool
+	// where artwork from lan-only media servers is uploaded so discord can
+	// fetch it: "litterbox" or "off". read once at startup (the relay is
+	// built with the source), so changes apply on restart.
+	ArtRelay     string
+	PollInterval time.Duration
+	Debug        bool
 
 	// toggleMu guards the presence toggles and the cover badge mode below:
 	// the web ui rewrites them at runtime while the poll loop reads them,
 	// same deal as nameMu.
-	toggleMu      sync.RWMutex
-	ShowProgress  bool   // include playback timestamps in the presence
-	ShowPaused    bool   // keep publishing presence while paused
-	Badge         string // cover badge preference: "off", "logo", "pause" or "playpause"
+	toggleMu     sync.RWMutex
+	ShowProgress bool   // include playback timestamps in the presence
+	ShowPaused   bool   // keep publishing presence while paused
+	Badge        string // cover badge preference: "off", "logo", "pause" or "playpause"
 
 	// fmtMu guards the presence line templates and the listening artwork
 	// mode: the web ui rewrites them at runtime while the poll loop reads
 	// them, same deal as nameMu. Empty format strings mean "use the default
 	// lines the source builds".
-	fmtMu              sync.RWMutex
-	WatchDetailsFormat string
-	WatchStateFormat   string
+	fmtMu               sync.RWMutex
+	WatchDetailsFormat  string
+	WatchStateFormat    string
 	ListenDetailsFormat string
-	ListenStateFormat  string
-	ListenArt          string // "album" or "artist"
-	ListenHover        string // "off", "title" or "album": cover hover / third line on listening cards
+	ListenStateFormat   string
+	ListenArt           string // "album" or "artist"
+	ListenHover         string // "off", "title" or "album": cover hover / third line on listening cards
+
+	// prioMu guards the playback priority order below: the web ui rewrites
+	// it at runtime while the poll loop reads it, same deal as nameMu.
+	prioMu           sync.RWMutex
+	PlaybackPriority []string // category order, highest priority first
 }
 
 // Formats holds the four presence line templates (empty = default behavior).
@@ -113,6 +139,7 @@ type Formats struct {
 
 func Load() (*Config, error) {
 	listenAddr := env("LISTEN_ADDR", ":8097")
+	plexURLs := SplitURLList(os.Getenv("PLEX_URL"))
 	c := &Config{
 		ListenAddr:            listenAddr,
 		DataDir:               env("DATA_DIR", "/data"),
@@ -123,6 +150,7 @@ func Load() (*Config, error) {
 		PauseIconURL:          env("PAUSE_ICON_URL", defaultPauseIconURL),
 		PlayIconURL:           env("PLAY_ICON_URL", defaultPlayIconURL),
 		JellyfinIconURL:       env("JELLYFIN_ICON_URL", defaultJellyfinIconURL),
+		PlexIconURL:           env("PLEX_ICON_URL", defaultPlexIconURL),
 		Badge:                 env("BADGE_MODE", DefaultBadgeMode),
 		ActivityName:          os.Getenv("ACTIVITY_NAME"),
 		JellyfinWatchingName:  env("JELLYFIN_WATCHING_NAME", DefaultJellyfinWatchingName),
@@ -132,15 +160,52 @@ func Load() (*Config, error) {
 		JellyfinURL:           strings.TrimRight(os.Getenv("JELLYFIN_URL"), "/"),
 		JellyfinAPIKey:        os.Getenv("JELLYFIN_API_KEY"),
 		JellyfinUsername:      os.Getenv("JELLYFIN_USERNAME"),
+		PlexURL:               firstURL(plexURLs),
+		PlexURLs:              plexURLs,
+		PlexToken:             os.Getenv("PLEX_TOKEN"),
+		PlexUsername:          os.Getenv("PLEX_USERNAME"),
 		PublicArtURL:          strings.TrimRight(os.Getenv("PUBLIC_ART_URL"), "/"),
+		ArtRelay:              env("ART_RELAY", DefaultArtRelay),
 		PollInterval:          time.Duration(envInt("POLL_INTERVAL_SECONDS", DefaultPollIntervalSeconds)) * time.Second,
 		Debug:                 env("DISCORD_DEBUG", "0") == "1",
 		ShowProgress:          envBool("SHOW_PROGRESS", true),
 		ShowPaused:            envBool("SHOW_PAUSED", true),
 		ListenArt:             env("LISTEN_ART", DefaultListenArt),
 		ListenHover:           env("LISTEN_HOVER", DefaultListenHover),
+		PlaybackPriority:      DefaultPlaybackPriority(),
 	}
 	return c, nil
+}
+
+// SplitURLList splits a comma-separated list of server urls, trims trailing
+// slashes and drops empty entries. order is preserved.
+func SplitURLList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if u := strings.TrimRight(strings.TrimSpace(part), "/"); u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func firstURL(urls []string) string {
+	if len(urls) == 0 {
+		return ""
+	}
+	return urls[0]
+}
+
+// PlexURLList returns every configured plex server url, falling back to the
+// legacy single-url field when the list is empty.
+func (c *Config) PlexURLList() []string {
+	if len(c.PlexURLs) > 0 {
+		return c.PlexURLs
+	}
+	if c.PlexURL != "" {
+		return []string{c.PlexURL}
+	}
+	return nil
 }
 
 // ActivityNames returns the four per-source activity-name overrides. The web
@@ -201,6 +266,11 @@ func ValidBadgeMode(mode string) bool {
 	return mode == "off" || mode == "logo" || mode == "pause" || mode == "playpause"
 }
 
+// ValidArtRelay reports whether mode is one of the known art relay backends.
+func ValidArtRelay(mode string) bool {
+	return mode == "off" || mode == "litterbox"
+}
+
 // Formats returns the four presence line templates under the config lock.
 func (c *Config) Formats() Formats {
 	c.fmtMu.RLock()
@@ -252,6 +322,49 @@ func (c *Config) SetListenHoverMode(mode string) {
 	c.ListenHover = mode
 }
 
+// PlaybackPriorityList returns the playback category priority order, highest
+// priority first. The web ui rewrites it at runtime while the poll loop reads
+// it, so callers go through here instead of touching the field. The result is
+// a copy: mutating it never affects the config. An empty stored order falls
+// back to the shipped default so configs built without Load still work.
+func (c *Config) PlaybackPriorityList() []string {
+	c.prioMu.RLock()
+	defer c.prioMu.RUnlock()
+	if len(c.PlaybackPriority) == 0 {
+		return DefaultPlaybackPriority()
+	}
+	return append([]string(nil), c.PlaybackPriority...)
+}
+
+// SetPlaybackPriority replaces the playback category priority order under the
+// config lock. The slice is copied, so the caller keeps ownership of it.
+func (c *Config) SetPlaybackPriority(p []string) {
+	c.prioMu.Lock()
+	defer c.prioMu.Unlock()
+	c.PlaybackPriority = append([]string(nil), p...)
+}
+
+// ValidPlaybackPriority reports whether p is a permutation of the four known
+// categories, each listed exactly once.
+func ValidPlaybackPriority(p []string) bool {
+	if len(p) != 4 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, k := range p {
+		if seen[k] {
+			return false
+		}
+		switch k {
+		case "jellyfin_watch", "jellyfin_listen", "plex_watch", "plex_listen":
+		default:
+			return false
+		}
+		seen[k] = true
+	}
+	return true
+}
+
 // DefaultRedirectURI builds the oauth callback url from the listen port, so
 // changing LISTEN_ADDR alone is enough and the two never drift apart.
 func DefaultRedirectURI(listenAddr string) string {
@@ -267,17 +380,18 @@ func DefaultRedirectURI(listenAddr string) string {
 
 // Validate checks that the required values are present. It runs after any
 // settings.json overrides have been applied, so env vars are optional as
-// long as the values are configured through the web UI.
+// long as the values are configured through the web UI. At least one media
+// server has to be fully configured: either jellyfin (url + api key) or plex
+// (url + token).
 func (c *Config) Validate() error {
 	var missing []string
 	if c.DiscordClientSecret == "" {
 		missing = append(missing, "DISCORD_CLIENT_SECRET")
 	}
-	if c.JellyfinURL == "" {
-		missing = append(missing, "JELLYFIN_URL")
-	}
-	if c.JellyfinAPIKey == "" {
-		missing = append(missing, "JELLYFIN_API_KEY")
+	jellyfinConfigured := c.JellyfinURL != "" && c.JellyfinAPIKey != ""
+	plexConfigured := len(c.PlexURLList()) > 0 && c.PlexToken != ""
+	if !jellyfinConfigured && !plexConfigured {
+		missing = append(missing, "a media server: JELLYFIN_URL+JELLYFIN_API_KEY or PLEX_URL+PLEX_TOKEN")
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required settings: %s", strings.Join(missing, ", "))

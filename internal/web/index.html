@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>homelab rpc</title>
+<title>homelabRPC</title>
 <link rel="stylesheet" href="/assets/7.css">
 <style>
   body {
@@ -223,7 +223,7 @@
   .fmt-legend .legend-title { font-weight: bold; margin-bottom: .2rem; }
   .legend-row { display: flex; gap: .4rem; align-items: baseline; margin: .12rem 0; }
   .legend-row code { flex: none; min-width: 7em; }
-  #general-msg, #jf-conn-msg, #jf-presence-msg { text-align: center; margin-top: .5rem; }
+  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg, #prio-msg { text-align: center; margin-top: .5rem; }
   /* 7.css hides the real checkbox and paints the box on input+label; keep
      that pairing but stop .field label from forcing it to a block */
   .field input[type="checkbox"] + label { display: inline-flex; margin-bottom: 0; }
@@ -240,12 +240,58 @@
   /* 7.css parks the checkmark at top:0 which sits ~1px low in the box */
   .toggle-row input[type="checkbox"]:checked + label::after { top: -1px; }
   .save-hint { text-align: center; color: #c0392b; }
+  /* small spinning circle shown while a slow request is in flight */
+  .throbber {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-left: .4rem;
+    border: 2px solid #cfcfcf;
+    border-top-color: #3c7fb1;
+    border-radius: 50%;
+    vertical-align: middle;
+    animation: throbber-spin .8s linear infinite;
+  }
+  @keyframes throbber-spin { to { transform: rotate(360deg); } }
+  /* plex sign in: the server picker is a list of checkboxes, one row each */
+  #plex-server-list { text-align: left; margin: .25rem 0; }
+  #plex-server-list .server-row { display: flex; align-items: center; gap: .4rem; margin: .2rem 0; }
+  #plex-server-list .server-row input[type="checkbox"] { position: absolute; width: 0; }
+  /* same 1px checkmark nudge the toggle rows use */
+  #plex-server-list .server-row input[type="checkbox"]:checked + label::after { top: -1px; }
+  /* playback priority: drag-to-reorder rows, the :: grip is the handle */
+  #prio-list { text-align: left; margin: .25rem 0; }
+  #prio-list .prio-item {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: .2rem 0;
+    padding: .2rem .5rem;
+    background: #e8e8e8;
+    border: 1px solid #b5b5b5;
+    border-radius: 2px;
+    cursor: grab;
+    user-select: none;
+  }
+  #prio-list .prio-item:hover { background: #dedede; }
+  #prio-list .prio-item.dragging { opacity: .5; }
+  #prio-list .prio-item .grip { font-weight: bold; letter-spacing: .15em; color: #666; }
+  /* plex sign in: the pairing code is large monospace so it is easy to read
+     out or type into plex.tv */
+  .plex-code {
+    font: 1.4em/1.2 ui-monospace, Consolas, monospace;
+    letter-spacing: .12em;
+    text-align: center;
+    margin: .35rem 0;
+    user-select: all;
+  }
+  .field select { width: 100%; box-sizing: border-box; }
 </style>
 </head>
 <body>
 <main class="window glass active">
   <div class="title-bar">
-    <h1 class="title-bar-text">homelab rpc</h1>
+    <h1 class="title-bar-text">homelabRPC</h1>
   </div>
   <div class="window-body has-space">
     <fieldset>
@@ -314,6 +360,69 @@
       </div>
     </fieldset>
 
+    <fieldset class="general">
+      <details id="general-details">
+        <summary>general</summary>
+        <div class="has-space">
+          <div class="field">
+            <label>playback priority</label>
+            <div id="prio-list"></div>
+            <div class="hint">drag to reorder. priority breaks ties</div>
+          </div>
+          <div class="save-row">
+            <button id="prio-save" type="button" class="default">save priority</button>
+          </div>
+          <div id="prio-msg" style="display:none"></div>
+          <div class="field">
+            <label for="cfg-activity-name">global activity name override</label>
+            <div class="field-row">
+              <button type="button" class="reset-btn" data-reset="cfg-activity-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+              <input id="cfg-activity-name" type="text" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="hint">leave blank to use the per-source names in the jellyfin and plex sections</div>
+          </div>
+          <div class="field">
+            <label for="cfg-poll-interval">poll interval (seconds)</label>
+            <div class="field-row">
+              <button type="button" class="reset-btn" data-reset="cfg-poll-interval" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+              <input id="cfg-poll-interval" type="number" min="1" step="1">
+            </div>
+          </div>
+          <div class="field">
+            <label for="cfg-art-relay">art relay</label>
+            <select id="cfg-art-relay">
+              <option value="off">off</option>
+              <option value="litterbox">litterbox (catbox)</option>
+            </select>
+            <div class="hint">uploads artwork from lan-only plex servers to a public temp host so discord can load it, litterbox deletes files after 12 hours</div>
+          </div>
+          <details id="advanced-details">
+            <summary>advanced</summary>
+            <div class="hint">leave these alone unless you know what you're doing. the defaults are required by the shipped discord app, wrong values will break login or presence.</div>
+            <div class="field">
+              <label for="cfg-redirect-uri">discord redirect uri</label>
+              <div class="field-row">
+                <button type="button" class="reset-btn" data-reset="cfg-redirect-uri" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                <input id="cfg-redirect-uri" type="text" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfg-scopes">discord scopes</label>
+              <div class="field-row">
+                <button type="button" class="reset-btn" data-reset="cfg-scopes" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
+                <input id="cfg-scopes" type="text" autocomplete="off" spellcheck="false">
+              </div>
+            </div>
+          </details>
+          <div class="save-row">
+            <button id="general-save" type="button" class="default">save</button>
+          </div>
+          <div id="general-msg" style="display:none"></div>
+          <div class="hint save-hint">saving restarts the server, empty fields keep their current value</div>
+        </div>
+      </details>
+    </fieldset>
+
     <fieldset class="jf">
       <details id="jf-details" open>
         <summary>Jellyfin</summary>
@@ -370,11 +479,11 @@
                 <label for="cfg-jf-badge">cover badge</label>
                 <select id="cfg-jf-badge">
                   <option value="off">none</option>
-                  <option value="logo">jellyfin logo</option>
+                  <option value="logo">server logo</option>
                   <option value="pause">paused only</option>
                   <option value="playpause">play / pause</option>
                 </select>
-                <div class="hint">small badge on the corner of the cover art</div>
+                <div class="hint">small badge on the corner of the cover art, jellyfin items only for now</div>
               </div>
               <div class="save-row">
                 <button id="jf-presence-save" type="button" class="default">save</button>
@@ -410,7 +519,7 @@
                   </div>
                 </div>
                 <div class="fmt-legend">
-                  <div class="legend-title">placeholders</div>
+                  <div class="legend-title">legend</div>
                   <div class="legend-row"><code>{title}</code><span>show / movie / track name</span></div>
                   <div class="legend-row"><code>{season}</code><span>season number</span></div>
                   <div class="legend-row"><code>{episode}</code><span>episode number</span></div>
@@ -470,7 +579,7 @@
                   </div>
                 </div>
                 <div class="fmt-legend">
-                  <div class="legend-title">placeholders</div>
+                  <div class="legend-title">legend</div>
                   <div class="legend-row"><code>{title}</code><span>track name</span></div>
                   <div class="legend-row"><code>{artists}</code><span>artist list</span></div>
                   <div class="legend-row"><code>{album}</code><span>album name</span></div>
@@ -508,7 +617,71 @@
       <details id="plex-details">
         <summary>plex</summary>
         <div class="has-space">
-          <div class="hint">plex support is planned; these names are ready for when it lands.</div>
+          {{if .PlexConfigured}}
+          <div>{{.PlexURL}}</div>
+          <div>
+            <span id="plex-dot" class="dot {{.PlexState}}" aria-hidden="true"></span>
+            <span id="plex-text">{{if eq .PlexState "ok"}}reachable{{else if eq .PlexState "warn"}}checking...{{else}}unreachable{{end}}</span>
+          </div>
+          {{else}}
+          <div class="hint">plex is not configured, sign in under connection to link your account</div>
+          {{end}}
+          <details id="plex-conn-details">
+            <summary>connection</summary>
+            <div class="has-space">
+              <div class="field">
+                <label>plex account</label>
+                <div class="hint">sign in with plex to find your servers automatically, or set the url manually below</div>
+                <div class="save-row">
+                  <button id="plex-signin-start" type="button" class="default">sign in with plex</button>
+                  {{if .PlexConfigured}}
+                  <button id="plex-signout" type="button">sign out</button>
+                  {{end}}
+                </div>
+                <div id="plex-signin-msg" style="display:none"></div>
+              </div>
+              <div id="plex-signin-pending" style="display:none">
+                <div class="save-row">
+                  <button id="plex-signin-open" type="button" class="default">open plex.tv</button>
+                </div>
+                <div class="hint" style="text-align:center">a plex tab will open, sign in there and approve this device, this page updates on its own</div>
+                <details id="plex-signin-code-details">
+                  <summary>the link did not work?</summary>
+                  <div class="plex-code" id="plex-signin-code"></div>
+                  <div class="hint">enter this code at plex.tv instead</div>
+                </details>
+                <div class="hint" id="plex-signin-pending-msg" style="text-align:center">waiting for you to approve...</div>
+              </div>
+              <div id="plex-signin-authorized" style="display:none">
+                <div class="hint" id="plex-signin-user"></div>
+                <div class="field">
+                  <label>servers</label>
+                  <div id="plex-server-list"></div>
+                  <div class="hint" id="plex-server-uri"></div>
+                </div>
+                <div class="save-row">
+                  <button id="plex-signin-connect" type="button" class="default" disabled>connect</button>
+                  <span id="plex-signin-connect-throb" class="throbber" style="display:none" aria-label="working"></span>
+                </div>
+                <div id="plex-signin-connect-msg" style="display:none"></div>
+              </div>
+              <div class="field">
+                <label for="cfg-plex-url">plex url</label>
+                <input id="cfg-plex-url" type="text" autocomplete="off" spellcheck="false">
+                <div class="hint">comma separated for multiple servers. set by sign in above.</div>
+              </div>
+              <div class="field">
+                <label for="cfg-plex-username">plex username</label>
+                <input id="cfg-plex-username" type="text" autocomplete="off" spellcheck="false">
+                <div class="hint">only needed if more than one person uses the server, so the rpc can ignore everyone else's sessions</div>
+              </div>
+              <div class="save-row">
+                <button id="plex-conn-save" type="button" class="default">save</button>
+              </div>
+              <div id="plex-conn-msg" style="display:none"></div>
+              <div class="hint save-hint">saving restarts the server</div>
+            </div>
+          </details>
           <details id="plex-watch-details" open>
             <summary>watching</summary>
             <div class="has-space">
@@ -544,52 +717,6 @@
         </div>
       </details>
     </fieldset>
-
-    <fieldset class="general">
-      <details id="general-details">
-        <summary>general</summary>
-        <div class="has-space">
-          <div class="field">
-            <label for="cfg-activity-name">global activity name override</label>
-            <div class="field-row">
-              <button type="button" class="reset-btn" data-reset="cfg-activity-name" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
-              <input id="cfg-activity-name" type="text" autocomplete="off" spellcheck="false">
-            </div>
-            <div class="hint">leave blank to use the per-source names in the jellyfin and plex sections</div>
-          </div>
-          <div class="field">
-            <label for="cfg-poll-interval">poll interval (seconds)</label>
-            <div class="field-row">
-              <button type="button" class="reset-btn" data-reset="cfg-poll-interval" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
-              <input id="cfg-poll-interval" type="number" min="1" step="1">
-            </div>
-          </div>
-          <details id="advanced-details">
-            <summary>advanced</summary>
-            <div class="hint">leave these alone unless you know what you're doing. the defaults are required by the shipped discord app, wrong values will break login or presence.</div>
-            <div class="field">
-              <label for="cfg-redirect-uri">discord redirect uri</label>
-              <div class="field-row">
-                <button type="button" class="reset-btn" data-reset="cfg-redirect-uri" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
-                <input id="cfg-redirect-uri" type="text" autocomplete="off" spellcheck="false">
-              </div>
-            </div>
-            <div class="field">
-              <label for="cfg-scopes">discord scopes</label>
-              <div class="field-row">
-                <button type="button" class="reset-btn" data-reset="cfg-scopes" title="reset to default" aria-label="reset to default"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2z"/><path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466"/></svg></button>
-                <input id="cfg-scopes" type="text" autocomplete="off" spellcheck="false">
-              </div>
-            </div>
-          </details>
-          <div class="save-row">
-            <button id="general-save" type="button" class="default">save</button>
-          </div>
-          <div id="general-msg" style="display:none"></div>
-          <div class="hint save-hint">saving restarts the server, empty fields keep their current value</div>
-        </div>
-      </details>
-    </fieldset>
   </div>
   <div class="status-bar">
     <p class="status-bar-field version">v{{.Version}}</p>
@@ -620,6 +747,7 @@
   };
   const gwText = {ok: "gateway connected", warn: "gateway starting up...", bad: "gateway offline"};
   const jfText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
+  const plexText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
 
   const previewImages = ["activity-avatar", "activity-img", "activity-badge"].map($);
   for (const img of previewImages) {
@@ -710,6 +838,12 @@
     renderActivity(d.activity, d.userName, d.userAvatar, d.gatewayUp);
     setDot($("jf-dot"), d.jfState);
     setText($("jf-text"), jfText[d.jfState] || d.jfState);
+    // the plex section only renders its dot when plex is configured
+    const plexDot = $("plex-dot");
+    if (plexDot) {
+      setDot(plexDot, d.plexState);
+      setText($("plex-text"), plexText[d.plexState] || d.plexState);
+    }
   }
 
   let settingsRevision = 0;
@@ -788,7 +922,7 @@
     });
   }
 
-  // template inputs show the default text; saving it unchanged means "use
+  // template inputs show the default text. saving it unchanged means "use
   // the source default", so an empty template is stored instead
   const fmtVal = (id, def) => {
     const v = $(id).value.trim();
@@ -825,7 +959,7 @@
     badgeMode: $("cfg-jf-badge").value,
   }));
 
-  // saving general-level config restarts the server; poll until it's back
+  // saving general-level config restarts the server. poll until it's back
   async function waitRestart(msgEl) {
     showMsg(msgEl, "saved, restarting server...", true);
     for (let i = 0; i < 60; i++) {
@@ -864,6 +998,236 @@
     waitRestart($("jf-conn-msg"));
   });
 
+  // same deal for plex: the url/username overrides save through /api/config.
+  // the token is only ever set by the sign-in flow above
+  $("plex-conn-save").addEventListener("click", async () => {
+    const body = {
+      plexUrl: $("cfg-plex-url").value.trim(),
+      plexUsername: $("cfg-plex-username").value.trim(),
+    };
+    try {
+      const r = await fetch("/api/config", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) {
+        showMsg($("plex-conn-msg"), await r.text(), false);
+        return;
+      }
+    } catch (e) {
+      showMsg($("plex-conn-msg"), "could not save, server unreachable", false);
+      return;
+    }
+    waitRestart($("plex-conn-msg"));
+  });
+
+  // plex sign in: pin flow. the page asks the server for a code, shows it so
+  // the user can approve it at plex.tv, then polls until the account is
+  // authorized and a server is picked. all state lives on the server, so this
+  // just mirrors it and can resume after a reload.
+  const plexUI = {
+    start: $("plex-signin-start"),
+    signout: $("plex-signout"),
+    msg: $("plex-signin-msg"),
+    pending: $("plex-signin-pending"),
+    code: $("plex-signin-code"),
+    open: $("plex-signin-open"),
+    pendingMsg: $("plex-signin-pending-msg"),
+    authorized: $("plex-signin-authorized"),
+    user: $("plex-signin-user"),
+    serverList: $("plex-server-list"),
+    serverUri: $("plex-server-uri"),
+    connect: $("plex-signin-connect"),
+    connectThrob: $("plex-signin-connect-throb"),
+    connectMsg: $("plex-signin-connect-msg"),
+  };
+  let plexServersById = {};
+  let plexSignInLink = "";
+  let plexPollTimer = null;
+  let plexPollFails = 0;
+
+  function plexStopPolling() {
+    if (plexPollTimer) { clearTimeout(plexPollTimer); plexPollTimer = null; }
+  }
+  function plexSetLink(link) {
+    // ignore empty: a poll response without a link must not wipe the one we
+    // already have, or the open button stops working
+    if (link) plexSignInLink = link;
+  }
+  function plexShowPending() {
+    plexStopPolling();
+    plexPollFails = 0;
+    plexUI.pending.style.display = "";
+    plexUI.authorized.style.display = "none";
+    plexUI.start.disabled = true;
+    plexUI.pendingMsg.textContent = "waiting for you to approve...";
+  }
+  function plexShowAuthorized(v) {
+    plexStopPolling();
+    plexUI.pending.style.display = "none";
+    plexUI.authorized.style.display = "";
+    plexUI.start.disabled = true;
+    const u = v.user ? (v.user.name || v.user.email) : "";
+    plexUI.user.textContent = u ? "signed in as " + u : "";
+    plexUI.serverList.replaceChildren();
+    plexServersById = {};
+    (v.servers || []).forEach((svc, i) => {
+      plexServersById[svc.id] = svc;
+      const row = document.createElement("div");
+      row.className = "server-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.id = "plex-srv-" + i;
+      cb.value = svc.id;
+      cb.checked = !!svc.selected;
+      cb.addEventListener("change", plexUpdateServerUri);
+      // empty label: 7.css paints the box and checkmark on it, the name sits
+      // beside it. the for attribute is what makes the click actually toggle
+      const label = document.createElement("label");
+      label.htmlFor = cb.id;
+      const name = document.createElement("span");
+      name.textContent = svc.name + (svc.owned ? "" : " (shared)");
+      row.append(cb, label, name);
+      plexUI.serverList.append(row);
+    });
+    plexUI.connect.disabled = (v.servers || []).length === 0;
+    plexUpdateServerUri();
+  }
+  function plexShowExpired() {
+    plexStopPolling();
+    plexUI.pending.style.display = "";
+    plexUI.authorized.style.display = "none";
+    plexUI.start.disabled = false;
+    plexUI.pendingMsg.textContent = "that code expired, start a new sign in";
+  }
+  function plexUpdateServerUri() {
+    const uris = [];
+    for (const cb of plexUI.serverList.querySelectorAll("input:checked")) {
+      const svc = plexServersById[cb.value];
+      if (svc && svc.uri) uris.push(svc.uri);
+    }
+    plexUI.serverUri.textContent = uris.join(", ");
+  }
+
+  async function plexPollSignIn() {
+    let v = null;
+    let errMsg = "";
+    try {
+      const r = await fetch("/api/plex/signin/status", {cache: "no-store"});
+      if (r.ok) {
+        v = await r.json();
+      } else {
+        errMsg = (await r.text()).trim() || "could not check plex sign in";
+      }
+    } catch (e) { /* transient, keep polling */ }
+    if (!v) {
+      plexPollFails++;
+      // after a few failed checks in a row, surface the error instead of
+      // waiting silently forever. keep polling in case it recovers
+      if (plexPollFails >= 3 && errMsg) {
+        plexUI.pendingMsg.textContent = errMsg;
+      }
+      plexPollTimer = setTimeout(plexPollSignIn, 2000);
+      return;
+    }
+    if (plexPollFails > 0) {
+      plexPollFails = 0;
+      plexUI.pendingMsg.textContent = "waiting for you to approve...";
+    }
+    if (v.state === "pending") {
+      plexUI.code.textContent = v.code;
+      plexSetLink(v.link);
+      plexPollTimer = setTimeout(plexPollSignIn, 2000);
+    } else if (v.state === "authorized") {
+      plexShowAuthorized(v);
+    } else if (v.state === "expired") {
+      plexShowExpired();
+    }
+    // idle: nothing in flight, leave the current view alone
+  }
+
+  plexUI.open.addEventListener("click", () => {
+    if (plexSignInLink) window.open(plexSignInLink, "_blank", "noopener");
+  });
+
+  plexUI.start.addEventListener("click", async () => {
+    plexUI.start.disabled = true;
+    plexUI.msg.style.display = "none";
+    try {
+      const r = await fetch("/api/plex/signin", {method: "POST"});
+      if (!r.ok) {
+        showMsg(plexUI.msg, await r.text(), false);
+        plexUI.start.disabled = false;
+        return;
+      }
+      const v = await r.json();
+      plexUI.code.textContent = v.code;
+      plexSetLink(v.link);
+      plexShowPending();
+      plexPollTimer = setTimeout(plexPollSignIn, 1500);
+    } catch (e) {
+      showMsg(plexUI.msg, "could not start plex sign in", false);
+      plexUI.start.disabled = false;
+    }
+  });
+
+  plexUI.connect.addEventListener("click", async () => {
+    const servers = [...plexUI.serverList.querySelectorAll("input:checked")].map(cb => cb.value);
+    if (!servers.length) return;
+    plexUI.connect.disabled = true;
+    plexUI.connectThrob.style.display = "";
+    try {
+      const r = await fetch("/api/plex/signin/select", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({servers}),
+      });
+      if (!r.ok) {
+        showMsg(plexUI.connectMsg, await r.text(), false);
+        plexUI.connect.disabled = false;
+        plexUI.connectThrob.style.display = "none";
+        return;
+      }
+      waitRestart(plexUI.connectMsg);
+    } catch (e) {
+      showMsg(plexUI.connectMsg, "could not save, server unreachable", false);
+      plexUI.connect.disabled = false;
+      plexUI.connectThrob.style.display = "none";
+    }
+  });
+
+  if (plexUI.signout) {
+    plexUI.signout.addEventListener("click", async () => {
+      try {
+        const r = await fetch("/api/plex/signout", {method: "POST"});
+        if (!r.ok) { showMsg(plexUI.msg, await r.text(), false); return; }
+      } catch (e) {
+        showMsg(plexUI.msg, "could not sign out", false);
+        return;
+      }
+      waitRestart(plexUI.msg);
+    });
+  }
+
+  // resume an in-flight sign in after a reload: the pending pin lives on the
+  // server, so a fresh page can pick the flow back up instead of losing the code
+  (async () => {
+    try {
+      const r = await fetch("/api/plex/signin/status", {cache: "no-store"});
+      if (!r.ok) return;
+      const v = await r.json();
+      if (v.state === "pending") {
+        plexUI.code.textContent = v.code;
+        plexSetLink(v.link);
+        plexShowPending();
+        plexPollTimer = setTimeout(plexPollSignIn, 1500);
+      } else if (v.state === "authorized") {
+        plexShowAuthorized(v);
+      }
+    } catch (e) { /* no pending sign in */ }
+  })();
+
   // config is loaded once on page open because the name fields live in the
   // source sections (open by default), secrets are never sent by the server
   // so their inputs stay empty
@@ -889,7 +1253,11 @@
     $("cfg-plex-listen-name").value = c.plexListeningName || "";
     $("cfg-jellyfin-url").value = c.jellyfinUrl || "";
     $("cfg-jellyfin-username").value = c.jellyfinUsername || "";
+    $("cfg-plex-url").value = c.plexUrl || "";
+    $("cfg-plex-username").value = c.plexUsername || "";
     $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
+    $("cfg-art-relay").value = c.artRelay || defaults.artRelay || "off";
+    prioRender(c.playbackPriority || defaults.playbackPriority || []);
     $("cfg-jf-show-progress").checked = !!c.showProgress;
     $("cfg-jf-show-paused").checked = !!c.showPaused;
     // empty means "default lines", so the inputs show the default template
@@ -904,6 +1272,64 @@
     $("cfg-jf-badge").value = c.badgeMode || "pause";
     $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
   }
+  // playback priority: a drag-to-reorder list. the four categories are fixed,
+  // only their order is the user's choice. saving hot-applies via /api/settings
+  const prioCategories = [
+    {key: "jellyfin_watch", label: "jellyfin watching"},
+    {key: "jellyfin_listen", label: "jellyfin listening"},
+    {key: "plex_watch", label: "plex watching"},
+    {key: "plex_listen", label: "plex listening"},
+  ];
+  const prioList = $("prio-list");
+  function prioRender(order) {
+    prioList.textContent = "";
+    const known = {};
+    for (const key of order || []) known[key] = true;
+    // stored order first, then any category missing from it
+    const cats = [];
+    for (const key of order || []) {
+      const def = prioCategories.find((c) => c.key === key);
+      if (def) cats.push(def);
+    }
+    for (const def of prioCategories) {
+      if (!known[def.key]) cats.push(def);
+    }
+    for (const def of cats) {
+      const row = document.createElement("div");
+      row.className = "prio-item";
+      row.draggable = true;
+      row.dataset.cat = def.key;
+      const grip = document.createElement("span");
+      grip.className = "grip";
+      grip.textContent = "::";
+      const label = document.createElement("span");
+      label.textContent = def.label;
+      row.append(grip, label);
+      prioList.append(row);
+    }
+  }
+  let prioDrag = null;
+  prioList.addEventListener("dragstart", (e) => {
+    prioDrag = e.target.closest(".prio-item");
+    if (prioDrag) prioDrag.classList.add("dragging");
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+  });
+  prioList.addEventListener("dragend", () => {
+    if (prioDrag) prioDrag.classList.remove("dragging");
+    prioDrag = null;
+  });
+  prioList.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    const over = e.target.closest(".prio-item");
+    if (!prioDrag || !over || over === prioDrag) return;
+    const rect = over.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    prioList.insertBefore(prioDrag, after ? over.nextSibling : over);
+  });
+  bindSettingsSave("prio-save", "prio-msg", () => ({
+    playbackPriority: [...prioList.children].map((el) => el.dataset.cat),
+  }));
+
   loadConfig();
   $("general-details").addEventListener("toggle", () => {
     if ($("general-details").open) loadConfig();
@@ -939,6 +1365,7 @@
       discordRedirectUri: $("cfg-redirect-uri").value.trim(),
       discordScopes: $("cfg-scopes").value.trim(),
       activityName: $("cfg-activity-name").value.trim(),
+      artRelay: $("cfg-art-relay").value,
     };
     const pi = $("cfg-poll-interval").value.trim();
     if (pi !== "") body.pollIntervalSeconds = parseInt(pi, 10);

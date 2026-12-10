@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -55,24 +56,24 @@ func TestHandleArtPadsToSquare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	req := httptest.NewRequest("GET", "/art/deadbeef?tag=poster-tag", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
-		t.Errorf("content type = %q; want image/png", ct)
+		t.Errorf("content type = %q, want image/png", ct)
 	}
 	img, _, err := image.Decode(bytes.NewReader(rec.Body.Bytes()))
 	if err != nil {
 		t.Fatalf("decode padded png: %v", err)
 	}
 	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 1024 {
-		t.Errorf("padded bounds = %dx%d; want 1024x1024", b.Dx(), b.Dy())
+		t.Errorf("padded bounds = %dx%d, want 1024x1024", b.Dx(), b.Dy())
 	}
 	// corners must be transparent padding, image content must be centered
 	if c := img.At(0, 0); color.NRGBAModel.Convert(c).(color.NRGBA).A != 0 {
@@ -89,14 +90,14 @@ func TestHandleArtRejectsBadIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	for _, id := range []string{"abc!", "%2e%2e", "not-an-uuid", "abcdef00-1234567890abcdef00000000000000000000000000000000000000000000000000"} {
 		req := httptest.NewRequest("GET", "/art/"+id, nil)
 		rec := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusNotFound {
-			t.Errorf("id %q: status = %d; want 404", id, rec.Code)
+			t.Errorf("id %q: status = %d, want 404", id, rec.Code)
 		}
 	}
 }
@@ -128,22 +129,22 @@ func TestHandleArtPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/art-preview/poster", nil))
 
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
-		t.Errorf("content type = %q; want image/png", ct)
+		t.Errorf("content type = %q, want image/png", ct)
 	}
 	if cc := rec.Header().Get("Cache-Control"); cc == "" {
 		t.Error("cache-control header missing")
 	}
 	if rec.Body.String() != "preview-png" {
-		t.Errorf("body = %q; want preview-png", rec.Body.String())
+		t.Errorf("body = %q, want preview-png", rec.Body.String())
 	}
 }
 
@@ -153,24 +154,24 @@ func TestHandleArtPreviewRejectsUnknownPreference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/art-preview/nope", nil))
 	if rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d; want 404", rec.Code)
+		t.Errorf("status = %d, want 404", rec.Code)
 	}
 }
 
 func TestDotStateStartupGrace(t *testing.T) {
 	if got := dotState(true, time.Hour); got != "ok" {
-		t.Errorf("connected = %q; want ok", got)
+		t.Errorf("connected = %q, want ok", got)
 	}
 	if got := dotState(false, time.Second); got != "warn" {
-		t.Errorf("fresh boot = %q; want warn", got)
+		t.Errorf("fresh boot = %q, want warn", got)
 	}
 	if got := dotState(false, startupGrace+time.Second); got != "bad" {
-		t.Errorf("stale boot = %q; want bad", got)
+		t.Errorf("stale boot = %q, want bad", got)
 	}
 }
 
@@ -185,12 +186,12 @@ func TestHandleConfigGetNeverSendsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if strings.Contains(rec.Body.String(), "super-secret") || strings.Contains(rec.Body.String(), "jelly-secret") {
 		t.Errorf("secret value leaked in response: %s", rec.Body.String())
@@ -200,10 +201,10 @@ func TestHandleConfigGetNeverSendsSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !v.JellyfinAPIKey {
-		t.Errorf("jellyfinApiKeySet = %v; want true", v.JellyfinAPIKey)
+		t.Errorf("jellyfinApiKeySet = %v, want true", v.JellyfinAPIKey)
 	}
 	if v.ActivityName != "Jellyfin" {
-		t.Errorf("activityName = %q; want Jellyfin", v.ActivityName)
+		t.Errorf("activityName = %q, want Jellyfin", v.ActivityName)
 	}
 }
 
@@ -213,28 +214,28 @@ func TestHandleConfigGetServesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	var v configView
 	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
 	if v.Defaults.ActivityName != config.DefaultActivityName {
-		t.Errorf("defaults.activityName = %q; want %q", v.Defaults.ActivityName, config.DefaultActivityName)
+		t.Errorf("defaults.activityName = %q, want %q", v.Defaults.ActivityName, config.DefaultActivityName)
 	}
 	if v.Defaults.DiscordScopes != config.DefaultScopes {
-		t.Errorf("defaults.discordScopes = %q; want %q", v.Defaults.DiscordScopes, config.DefaultScopes)
+		t.Errorf("defaults.discordScopes = %q, want %q", v.Defaults.DiscordScopes, config.DefaultScopes)
 	}
 	if v.Defaults.PollIntervalSeconds != config.DefaultPollIntervalSeconds {
-		t.Errorf("defaults.pollIntervalSeconds = %d; want %d", v.Defaults.PollIntervalSeconds, config.DefaultPollIntervalSeconds)
+		t.Errorf("defaults.pollIntervalSeconds = %d, want %d", v.Defaults.PollIntervalSeconds, config.DefaultPollIntervalSeconds)
 	}
 	if v.Defaults.DiscordRedirectURI != config.DefaultRedirectURI(":8097") {
-		t.Errorf("defaults.discordRedirectUri = %q; want %q", v.Defaults.DiscordRedirectURI, config.DefaultRedirectURI(":8097"))
+		t.Errorf("defaults.discordRedirectUri = %q, want %q", v.Defaults.DiscordRedirectURI, config.DefaultRedirectURI(":8097"))
 	}
 }
 
@@ -253,25 +254,25 @@ func TestHandleConfigPostMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := make(chan struct{}, 1)
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 	srv.OnRestart(func() { restarted <- struct{}{} })
 
 	body := `{"activityName":"Anime","jellyfinUrl":"http://new.example","jellyfinApiKey":""}`
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 
 	got := prefs.Get().General
 	if got.ActivityName != "Anime" {
-		t.Errorf("activityName = %q; want Anime", got.ActivityName)
+		t.Errorf("activityName = %q, want Anime", got.ActivityName)
 	}
 	if got.JellyfinURL != "http://new.example" {
-		t.Errorf("jellyfinUrl = %q; want http://new.example", got.JellyfinURL)
+		t.Errorf("jellyfinUrl = %q, want http://new.example", got.JellyfinURL)
 	}
 	if got.JellyfinAPIKey != "" {
-		t.Errorf("apiKey override = %q; want empty (blank keeps current)", got.JellyfinAPIKey)
+		t.Errorf("apiKey override = %q, want empty (blank keeps current)", got.JellyfinAPIKey)
 	}
 	select {
 	case <-restarted:
@@ -296,26 +297,82 @@ func TestHandleConfigPostBlankClears(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := make(chan struct{}, 1)
-	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 	srv.OnRestart(func() { restarted <- struct{}{} })
 
 	body := `{"activityName":"","jellyfinUsername":""}`
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	got := prefs.Get().General
 	if got.ActivityName != "" {
-		t.Errorf("activityName = %q; want empty (blank clears)", got.ActivityName)
+		t.Errorf("activityName = %q, want empty (blank clears)", got.ActivityName)
 	}
 	if got.JellyfinUsername != "" {
-		t.Errorf("jellyfinUsername = %q; want empty (blank clears)", got.JellyfinUsername)
+		t.Errorf("jellyfinUsername = %q, want empty (blank clears)", got.JellyfinUsername)
 	}
 	select {
 	case <-restarted:
 	case <-time.After(2 * time.Second):
 		t.Error("restart callback not fired after save")
+	}
+}
+
+// TestHandleConfigArtRelayRoundTrip checks the art relay backend is served to
+// the ui (with its default) and merges into stored settings on save, rejecting
+// anything the config validator does not know.
+func TestHandleConfigArtRelayRoundTrip(t *testing.T) {
+	cfg := &config.Config{ArtRelay: "litterbox"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted := make(chan struct{}, 1)
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+	srv.OnRestart(func() { restarted <- struct{}{} })
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.ArtRelay != "litterbox" {
+		t.Errorf("artRelay = %q, want litterbox", v.ArtRelay)
+	}
+	if v.Defaults.ArtRelay != config.DefaultArtRelay {
+		t.Errorf("defaults.artRelay = %q, want %q", v.Defaults.ArtRelay, config.DefaultArtRelay)
+	}
+
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(`{"artRelay":"off"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	got := prefs.Get().General
+	if got.ArtRelay == nil || *got.ArtRelay != "off" {
+		t.Errorf("stored art_relay = %v, want \"off\"", got.ArtRelay)
+	}
+	select {
+	case <-restarted:
+	case <-time.After(2 * time.Second):
+		t.Error("restart callback not fired after save")
+	}
+
+	// an unknown backend is refused and leaves settings untouched
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(`{"artRelay":"catbox"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 for an unknown backend", rec.Code)
+	}
+	got = prefs.Get().General
+	if got.ArtRelay == nil || *got.ArtRelay != "off" {
+		t.Errorf("stored art_relay = %v, want \"off\" (invalid save must not touch it)", got.ArtRelay)
 	}
 }
 
@@ -339,20 +396,20 @@ func TestHandleSettingsSavesNamesLive(t *testing.T) {
 	}
 	oauth := discord.NewOAuth(cfg, store, slog.Default())
 	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
-	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	body := `{"artPreference":"banner","jellyfinWatchingName":"Anime"}`
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if cfg.JellyfinWatchingName != "Anime" {
-		t.Errorf("live watching name = %q; want Anime", cfg.JellyfinWatchingName)
+		t.Errorf("live watching name = %q, want Anime", cfg.JellyfinWatchingName)
 	}
 	got := prefs.Get()
 	if got.ArtPreference != "banner" || got.General.JellyfinWatchingName != "Anime" {
-		t.Errorf("stored = %+v; want banner + Anime", got)
+		t.Errorf("stored = %+v, want banner + Anime", got)
 	}
 
 	// name-only save: art pref must survive, unmentioned names stay put
@@ -360,17 +417,17 @@ func TestHandleSettingsSavesNamesLive(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	got = prefs.Get()
 	if got.ArtPreference != "banner" {
-		t.Errorf("artPreference = %q; want banner (untouched)", got.ArtPreference)
+		t.Errorf("artPreference = %q, want banner (untouched)", got.ArtPreference)
 	}
 	if cfg.JellyfinListeningName != "Tunes" {
-		t.Errorf("live listening name = %q; want Tunes", cfg.JellyfinListeningName)
+		t.Errorf("live listening name = %q, want Tunes", cfg.JellyfinListeningName)
 	}
 	if cfg.JellyfinWatchingName != "Anime" {
-		t.Errorf("watching name = %q; want untouched Anime", cfg.JellyfinWatchingName)
+		t.Errorf("watching name = %q, want untouched Anime", cfg.JellyfinWatchingName)
 	}
 }
 
@@ -394,25 +451,25 @@ func TestHandleSettingsPresenceTogglesLive(t *testing.T) {
 	}
 	oauth := discord.NewOAuth(cfg, store, slog.Default())
 	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
-	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	// turn both off
 	body := `{"showProgress":false,"showPaused":false}`
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	showProgress, showPaused := cfg.Presence()
 	if showProgress || showPaused {
-		t.Errorf("live toggles = %v/%v; want false/false", showProgress, showPaused)
+		t.Errorf("live toggles = %v/%v, want false/false", showProgress, showPaused)
 	}
 	got := prefs.Get()
 	if got.General.ShowProgress == nil || *got.General.ShowProgress {
-		t.Errorf("stored showProgress = %v; want pointer to false", got.General.ShowProgress)
+		t.Errorf("stored showProgress = %v, want pointer to false", got.General.ShowProgress)
 	}
 	if got.General.ShowPaused == nil || *got.General.ShowPaused {
-		t.Errorf("stored showPaused = %v; want pointer to false", got.General.ShowPaused)
+		t.Errorf("stored showPaused = %v, want pointer to false", got.General.ShowPaused)
 	}
 
 	// name-only save: toggles must survive untouched
@@ -420,11 +477,11 @@ func TestHandleSettingsPresenceTogglesLive(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	showProgress, showPaused = cfg.Presence()
 	if showProgress || showPaused {
-		t.Errorf("live toggles = %v/%v; want still false/false", showProgress, showPaused)
+		t.Errorf("live toggles = %v/%v, want still false/false", showProgress, showPaused)
 	}
 }
 
@@ -447,20 +504,20 @@ func TestHandleSettingsListenHoverLive(t *testing.T) {
 	}
 	oauth := discord.NewOAuth(cfg, store, slog.Default())
 	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
-	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), prefs, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
 
 	body := `{"listenHover":"album"}`
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if got := cfg.ListenHoverMode(); got != "album" {
-		t.Errorf("live hover mode = %q; want album", got)
+		t.Errorf("live hover mode = %q, want album", got)
 	}
 	got := prefs.Get()
 	if got.General.ListenHover == nil || *got.General.ListenHover != "album" {
-		t.Errorf("stored listenHover = %v; want pointer to album", got.General.ListenHover)
+		t.Errorf("stored listenHover = %v, want pointer to album", got.General.ListenHover)
 	}
 
 	// an unrelated save leaves the preference alone
@@ -468,10 +525,10 @@ func TestHandleSettingsListenHoverLive(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if got := cfg.ListenHoverMode(); got != "album" {
-		t.Errorf("live hover mode = %q; want still album", got)
+		t.Errorf("live hover mode = %q, want still album", got)
 	}
 
 	// unknown modes are rejected and change nothing
@@ -479,10 +536,10 @@ func TestHandleSettingsListenHoverLive(t *testing.T) {
 	rec = httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
 	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status = %d; want 400 for an unknown mode", rec.Code)
+		t.Errorf("status = %d, want 400 for an unknown mode", rec.Code)
 	}
 	if got := cfg.ListenHoverMode(); got != "album" {
-		t.Errorf("live hover mode = %q; want untouched album after the rejected save", got)
+		t.Errorf("live hover mode = %q, want untouched album after the rejected save", got)
 	}
 }
 
@@ -525,7 +582,7 @@ func TestSaveSettingsUpdatesPlaybackPreviewBeforeNextPoll(t *testing.T) {
 	if _, err := jelly.Poll(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	handler := New(cfg, oauth, gw, jelly, prefs, log).Handler()
+	handler := New(cfg, oauth, gw, jelly, sources.NewPlex(cfg, log), prefs, log).Handler()
 	save := func(body string) *activityPreview {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -547,10 +604,10 @@ func TestSaveSettingsUpdatesPlaybackPreviewBeforeNextPoll(t *testing.T) {
 		t.Errorf("preview after save = %+v", a)
 	}
 	if a := save(`{"showPaused":false}`); a != nil {
-		t.Errorf("hidden paused activity = %+v; want no preview", a)
+		t.Errorf("hidden paused activity = %+v, want no preview", a)
 	}
 	if got := sessions.Load(); got != 1 {
-		t.Errorf("Jellyfin session requests = %d; want only the initial poll", got)
+		t.Errorf("Jellyfin session requests = %d, want only the initial poll", got)
 	}
 }
 
@@ -569,20 +626,362 @@ func TestGeneralSettingsApply(t *testing.T) {
 	}
 	g.Apply(cfg)
 	if cfg.JellyfinURL != "http://ui.example" {
-		t.Errorf("jellyfinURL = %q; want trailing slash trimmed", cfg.JellyfinURL)
+		t.Errorf("jellyfinURL = %q, want trailing slash trimmed", cfg.JellyfinURL)
 	}
 	if cfg.ActivityName != "Jellyfin" {
-		t.Errorf("activityName = %q; want untouched Jellyfin", cfg.ActivityName)
+		t.Errorf("activityName = %q, want untouched Jellyfin", cfg.ActivityName)
 	}
 	if !cfg.ShowProgress {
-		t.Errorf("showProgress = %v; want untouched true (nil setting)", cfg.ShowProgress)
+		t.Errorf("showProgress = %v, want untouched true (nil setting)", cfg.ShowProgress)
 	}
 	if cfg.ShowPaused {
-		t.Errorf("showPaused = %v; want false from stored setting", cfg.ShowPaused)
+		t.Errorf("showPaused = %v, want false from stored setting", cfg.ShowPaused)
 	}
 	if cfg.ListenHover != "title" {
-		t.Errorf("listenHover = %q; want title from stored setting", cfg.ListenHover)
+		t.Errorf("listenHover = %q, want title from stored setting", cfg.ListenHover)
 	}
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// plexServer serves the two endpoints the plex art endpoint needs: the
+// metadata xml pointing at a thumb, and the thumb itself.
+func plexServer(t *testing.T, thumb []byte) *httptest.Server {
+	t.Helper()
+	plex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/library/metadata/42":
+			w.Header().Set("Content-Type", "application/xml")
+			_, _ = w.Write([]byte(`<MediaContainer><Video thumb="/library/arts/42.png"/></MediaContainer>`))
+		case "/library/arts/42.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(thumb)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(plex.Close)
+	return plex
+}
+
+func TestHandlePlexArtFetchesPaddedPng(t *testing.T) {
+	var src bytes.Buffer
+	wide := image.NewRGBA(image.Rect(0, 0, 200, 50))
+	for x := range 200 {
+		for y := range 50 {
+			wide.Set(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: 128, A: 255})
+		}
+	}
+	if err := png.Encode(&src, wide); err != nil {
+		t.Fatal(err)
+	}
+	plex := plexServer(t, src.Bytes())
+
+	cfg := &config.Config{PlexURL: plex.URL, PlexToken: "test-token"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/art/plex/42", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
+		t.Errorf("content type = %q, want image/png", ct)
+	}
+	img, _, err := image.Decode(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("decode padded png: %v", err)
+	}
+	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 1024 {
+		t.Errorf("padded bounds = %dx%d, want 1024x1024", b.Dx(), b.Dy())
+	}
+	if c := img.At(0, 0); color.NRGBAModel.Convert(c).(color.NRGBA).A != 0 {
+		t.Errorf("corner alpha != 0 (want transparent padding)")
+	}
+}
+
+func TestHandlePlexArtRejectsBadIDs(t *testing.T) {
+	cfg := &config.Config{PlexURL: "http://127.0.0.1:1", PlexToken: "test-token"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	for _, id := range []string{"abc!", "%2e%2e", "1/2/3", "12345678901234567890123456789012345678901234567890123456789012345"} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/art/plex/"+id, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("id %q: status = %d, want 404", id, rec.Code)
+		}
+	}
+}
+
+// TestHandleConfigGetPlex checks that the plex url is served, the plex token
+// is only ever reported as set, and the token value never leaks.
+func TestHandleConfigGetPlex(t *testing.T) {
+	cfg := &config.Config{
+		PlexURL:   "http://plex.example",
+		PlexToken: "plex-secret",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "plex-secret") {
+		t.Errorf("plex token leaked in response: %s", rec.Body.String())
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if !v.PlexToken {
+		t.Errorf("plexTokenSet = %v, want true", v.PlexToken)
+	}
+	if v.PlexURL != "http://plex.example" {
+		t.Errorf("plexUrl = %q, want http://plex.example", v.PlexURL)
+	}
+}
+
+// TestHandleConfigPostPlexMerge checks that plex fields merge like the others:
+// url/token set on save, blank token keeps the stored one, blank username
+// clears the filter.
+func TestHandleConfigPostPlexMerge(t *testing.T) {
+	cfg := &config.Config{}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := prefs.Get()
+	start.General.PlexToken = "old-token"
+	start.General.PlexUsername = "ethan"
+	if err := prefs.Set(start); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	body := `{"plexUrl":"http://plex.new","plexToken":"","plexUsername":""}`
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	got := prefs.Get().General
+	if got.PlexURL != "http://plex.new" {
+		t.Errorf("plexUrl = %q, want http://plex.new", got.PlexURL)
+	}
+	if got.PlexToken != "old-token" {
+		t.Errorf("plexToken = %q, want old-token (blank keeps current)", got.PlexToken)
+	}
+	if got.PlexUsername != "" {
+		t.Errorf("plexUsername = %q, want empty (blank clears)", got.PlexUsername)
+	}
+}
+
+// TestHandleConfigPlexMultiURL covers the comma-separated server list: get
+// joins every configured url, post splits it back into the list.
+func TestHandleConfigPlexMultiURL(t *testing.T) {
+	cfg := &config.Config{
+		PlexURL:   "http://a.example",
+		PlexURLs:  []string{"http://a.example", "http://b.example"},
+		PlexToken: "plex-secret",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.PlexURL != "http://a.example, http://b.example" {
+		t.Errorf("plexUrl = %q, want the joined server list", v.PlexURL)
+	}
+
+	body := `{"plexUrl":"http://c.example, http://d.example"}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/config", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	got := prefs.Get().General
+	if len(got.PlexURLs) != 2 || got.PlexURLs[0] != "http://c.example" || got.PlexURLs[1] != "http://d.example" {
+		t.Errorf("plexUrls = %v, want [http://c.example http://d.example]", got.PlexURLs)
+	}
+	if got.PlexURL != "http://c.example" {
+		t.Errorf("plexUrl = %q, want the first entry", got.PlexURL)
+	}
+}
+
+// TestStatusPreviewUsesPlex checks the status endpoint previews plex playback
+// with the plex watching name when jellyfin has nothing playing.
+func TestStatusPreviewUsesPlex(t *testing.T) {
+	plex := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/status/sessions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<MediaContainer size="1">
+			<Video ratingKey="42" type="movie" title="Big Buck Bunny" duration="60000" viewOffset="15000" year="2008" thumb="/library/arts/42.png">
+				<User title="ethan"/>
+				<Player state="playing"/>
+			</Video>
+		</MediaContainer>`))
+	}))
+	defer plex.Close()
+
+	cfg := &config.Config{
+		PlexURL:            plex.URL,
+		PlexToken:          "test-token",
+		PlexWatchingName:   "Plex",
+		ShowProgress:       true,
+		ShowPaused:         true,
+		WatchDetailsFormat: "",
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.Default()
+	oauth := discord.NewOAuth(cfg, store, log)
+	gw := discord.NewGateway(oauth, "client-id", false, log)
+	src := sources.NewPlex(cfg, log)
+	if _, err := src.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, log), src, prefs, log)
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var d viewData
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Activity == nil {
+		t.Fatal("no activity preview, want the plex movie")
+	}
+	if d.Activity.Heading != "Watching Plex" {
+		t.Errorf("heading = %q, want Watching Plex", d.Activity.Heading)
+	}
+	if d.Activity.Details != "Big Buck Bunny" {
+		t.Errorf("details = %q, want Big Buck Bunny", d.Activity.Details)
+	}
+	if d.Activity.CoverURL == "" {
+		t.Error("cover url missing, want the plex artwork url")
+	}
+}
+
+// TestPlaybackPrioritySettingsSave checks the reorderable priority list: a
+// valid order hot-applies and persists, invalid orders are rejected without
+// touching the running config, and an omitted field keeps the current order.
+func TestPlaybackPrioritySettingsSave(t *testing.T) {
+	cfg := &config.Config{
+		JellyfinURL: "http://jellyfin.example", JellyfinAPIKey: "key",
+		PlaybackPriority: config.DefaultPlaybackPriority(),
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.Default()
+	oauth := discord.NewOAuth(cfg, store, log)
+	gw := discord.NewGateway(oauth, "client-id", false, log)
+	jelly := sources.NewJellyfin(cfg, log)
+	srv := New(cfg, oauth, gw, jelly, sources.NewPlex(cfg, log), prefs, log)
+
+	order := []string{"plex_watch", "jellyfin_watch", "plex_listen", "jellyfin_listen"}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings",
+		strings.NewReader(`{"playbackPriority":["plex_watch","jellyfin_watch","plex_listen","jellyfin_listen"]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	if got := cfg.PlaybackPriorityList(); !slices.Equal(got, order) {
+		t.Errorf("cfg priority = %v, want %v", got, order)
+	}
+	if stored := prefs.Get().General.PlaybackPriority; !slices.Equal(stored, order) {
+		t.Errorf("stored priority = %v, want %v", stored, order)
+	}
+
+	for _, body := range []string{
+		`{"playbackPriority":["jellyfin_watch"]}`,
+		`{"playbackPriority":["jellyfin_watch","jellyfin_listen","plex_watch","plex_watch"]}`,
+		`{"playbackPriority":["jellyfin_watch","jellyfin_listen","plex_watch","sonarr"]}`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("save %s: status = %d, want 400", body, rec.Code)
+		}
+	}
+	if got := cfg.PlaybackPriorityList(); !slices.Equal(got, order) {
+		t.Errorf("cfg priority = %v after rejected saves, want %v", got, order)
+	}
+
+	// an omitted field keeps the current order
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"showProgress":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	if got := cfg.PlaybackPriorityList(); !slices.Equal(got, order) {
+		t.Errorf("cfg priority = %v after unrelated save, want %v", got, order)
+	}
+}
+
+// TestHandleConfigGetServesPlaybackPriority checks the general settings view
+// ships the current order plus the shipped default for the reset path.
+func TestHandleConfigGetServesPlaybackPriority(t *testing.T) {
+	cfg := &config.Config{ListenAddr: ":8097"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(v.PlaybackPriority, config.DefaultPlaybackPriority()) {
+		t.Errorf("playbackPriority = %v, want the shipped default", v.PlaybackPriority)
+	}
+	if !slices.Equal(v.Defaults.PlaybackPriority, config.DefaultPlaybackPriority()) {
+		t.Errorf("defaults.playbackPriority = %v, want the shipped default", v.Defaults.PlaybackPriority)
+	}
+}

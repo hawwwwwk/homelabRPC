@@ -11,28 +11,42 @@ import (
 )
 
 // BadgeIcons holds the small-image badge urls that can render over the corner
-// of the cover art: the pause icon, the play icon and the jellyfin logo. The
-// publisher passes resolved Discord asset keys, while the browser preview
-// passes direct image URLs.
+// of the cover art: the pause icon, the play icon and the jellyfin / plex logo
+// badges. The publisher passes resolved Discord asset keys, while the browser
+// preview passes direct image URLs.
 type BadgeIcons struct {
-	Pause string
-	Play  string
-	Logo  string
+	Pause    string
+	Play     string
+	Logo     string
+	PlexLogo string
 }
 
 // ForPlayback builds the activity using the current settings. The publisher
 // passes Discord asset keys, while the browser preview uses direct image URLs.
 func ForPlayback(cfg *config.Config, np *sources.NowPlaying, imageAsset string, icons BadgeIcons) *discord.Activity {
 	showProgress, showPaused := cfg.Presence()
-	return buildActivity(activityName(cfg, np), np, imageAsset, icons, cfg.BadgeMode(), showProgress, showPaused, cfg.Formats(), cfg.ListenHoverMode())
+	// the cover badge preference lives in the jellyfin section for now, so
+	// plex items never get a corner badge regardless of the setting
+	badgeMode := cfg.BadgeMode()
+	if np.Source == "plex" {
+		badgeMode = "off"
+	}
+	return buildActivity(activityName(cfg, np), np, imageAsset, icons, badgeMode, showProgress, showPaused, cfg.Formats(), cfg.ListenHoverMode())
 }
 
 func activityName(cfg *config.Config, np *sources.NowPlaying) string {
 	if cfg.ActivityName != "" {
 		return cfg.ActivityName
 	}
-	jellyfinWatching, jellyfinListening, _, _ := cfg.ActivityNames()
-	if np.MediaType == "Audio" || np.MediaType == "Music" {
+	jellyfinWatching, jellyfinListening, plexWatching, plexListening := cfg.ActivityNames()
+	listening := np.MediaType == "Audio" || np.MediaType == "Music"
+	if np.Source == "plex" {
+		if listening {
+			return plexListening
+		}
+		return plexWatching
+	}
+	if listening {
 		return jellyfinListening
 	}
 	return jellyfinWatching
@@ -106,7 +120,7 @@ func buildActivity(name string, np *sources.NowPlaying, imageAsset string, icons
 	}
 	// which badge (if any) sits over the cover corner depends on the cover
 	// badge preference
-	if small, text := badgeFor(badgeMode, np.Paused, icons); small != "" {
+	if small, text := badgeFor(badgeMode, np, icons); small != "" {
 		assets.SmallImage = small
 		assets.SmallText = text
 		hasAssets = true
@@ -119,19 +133,23 @@ func buildActivity(name string, np *sources.NowPlaying, imageAsset string, icons
 
 // badgeFor picks the small-image badge for the cover badge preference. An
 // empty or unknown mode falls back to the historic pause-only behaviour.
-func badgeFor(mode string, paused bool, icons BadgeIcons) (image, text string) {
+func badgeFor(mode string, np *sources.NowPlaying, icons BadgeIcons) (image, text string) {
 	switch mode {
 	case "off":
 		return "", ""
 	case "logo":
+		// the logo badge follows the server the item came from
+		if np.Source == "plex" {
+			return icons.PlexLogo, "plex"
+		}
 		return icons.Logo, "jellyfin"
 	case "playpause":
-		if paused {
+		if np.Paused {
 			return icons.Pause, "paused"
 		}
 		return icons.Play, "playing"
 	default: // "pause"
-		if paused {
+		if np.Paused {
 			return icons.Pause, "paused"
 		}
 	}
