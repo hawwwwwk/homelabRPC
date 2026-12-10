@@ -137,7 +137,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 					log.Warn("plex poll", "error", err)
 				}
 			}
-			np := sources.PreferPlayback(jnp, pnp)
+			np := sources.SelectByPriority(jnp, pnp, cfg.PlaybackPriorityList())
 			if np == nil {
 				gw.SetActivity(nil)
 				continue

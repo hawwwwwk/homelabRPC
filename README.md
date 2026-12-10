@@ -14,6 +14,10 @@ actively playing wins the presence.
 
 - Polls the jellyfin `/sessions` and plex `/status/sessions` apis for what
   you're watching
+- When both servers report playback at once, the configurable priority order
+  (general settings in the web ui) picks the winner: actively playing beats
+  paused, priority breaks ties between jellyfin watching, jellyfin listening,
+  plex watching and plex listening
 - You log in once through Discord's OAuth (a link button on a tiny web page)
 - The app then connects to Discord's gateway as you and pushes a presence update
 - Tokens are stored on a docker volume, so a restart doesn't need a re-login

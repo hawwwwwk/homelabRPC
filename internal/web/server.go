@@ -194,9 +194,9 @@ func (s *Server) statusData(ctx context.Context) viewData {
 	d.GwState = dotState(d.GatewayUp, uptime)
 	d.JfState = dotState(d.JellyfinOK, uptime)
 	d.PlexState = dotState(d.PlexOK, uptime)
-	// the preview shows whichever source has playback, same merge rule as the
-	// poll loop: the actively playing one wins
-	np := sources.PreferPlayback(s.jelly.CurrentPlayback(ctx), s.plex.CurrentPlayback())
+	// the preview shows whichever source wins, same merge rule as the poll
+	// loop: playing beats paused, priority breaks ties
+	np := sources.SelectByPriority(s.jelly.CurrentPlayback(ctx), s.plex.CurrentPlayback(), s.cfg.PlaybackPriorityList())
 	if np == nil {
 		return d
 	}
@@ -261,20 +261,21 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 // value. toggles are only touched when included in the request.
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ArtPreference         string  `json:"artPreference"`
-		JellyfinWatchingName  *string `json:"jellyfinWatchingName"`
-		JellyfinListeningName *string `json:"jellyfinListeningName"`
-		PlexWatchingName      *string `json:"plexWatchingName"`
-		PlexListeningName     *string `json:"plexListeningName"`
-		ShowProgress          *bool   `json:"showProgress"`
-		ShowPaused            *bool   `json:"showPaused"`
-		WatchDetailsFormat    *string `json:"watchDetailsFormat"`
-		WatchStateFormat      *string `json:"watchStateFormat"`
-		ListenDetailsFormat   *string `json:"listenDetailsFormat"`
-		ListenStateFormat     *string `json:"listenStateFormat"`
-		ListenArt             *string `json:"listenArt"`
-		ListenHover           *string `json:"listenHover"`
-		BadgeMode             *string `json:"badgeMode"`
+		ArtPreference         string   `json:"artPreference"`
+		JellyfinWatchingName  *string  `json:"jellyfinWatchingName"`
+		JellyfinListeningName *string  `json:"jellyfinListeningName"`
+		PlexWatchingName      *string  `json:"plexWatchingName"`
+		PlexListeningName     *string  `json:"plexListeningName"`
+		ShowProgress          *bool    `json:"showProgress"`
+		ShowPaused            *bool    `json:"showPaused"`
+		WatchDetailsFormat    *string  `json:"watchDetailsFormat"`
+		WatchStateFormat      *string  `json:"watchStateFormat"`
+		ListenDetailsFormat   *string  `json:"listenDetailsFormat"`
+		ListenStateFormat     *string  `json:"listenStateFormat"`
+		ListenArt             *string  `json:"listenArt"`
+		ListenHover           *string  `json:"listenHover"`
+		BadgeMode             *string  `json:"badgeMode"`
+		PlaybackPriority      []string `json:"playbackPriority"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -352,6 +353,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		merged.General.BadgeMode = req.BadgeMode
 	}
+	if req.PlaybackPriority != nil {
+		if !config.ValidPlaybackPriority(req.PlaybackPriority) {
+			http.Error(w, "playback priority must list each of the four categories exactly once", http.StatusBadRequest)
+			return
+		}
+		merged.General.PlaybackPriority = append([]string(nil), req.PlaybackPriority...)
+	}
 	if err := s.settings.Set(merged); err != nil {
 		s.log.Error("save settings", "error", err)
 		http.Error(w, "could not save settings", http.StatusInternalServerError)
@@ -404,6 +412,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if req.BadgeMode != nil {
 		s.cfg.SetBadgeMode(*req.BadgeMode)
 	}
+	if req.PlaybackPriority != nil {
+		s.cfg.SetPlaybackPriority(req.PlaybackPriority)
+	}
 	if req.ArtPreference != "" {
 		// validated above so this cannot fail. applied only after the write
 		// succeeded to keep settings.json and the runtime in sync
@@ -443,23 +454,25 @@ type configView struct {
 	ListenHover           string       `json:"listenHover"`
 	BadgeMode             string       `json:"badgeMode"`
 	ArtRelay              string       `json:"artRelay"`
+	PlaybackPriority      []string     `json:"playbackPriority"`
 	Defaults              defaultsview `json:"defaults"`
 }
 
 type defaultsview struct {
-	DiscordRedirectURI    string `json:"discordRedirectUri"`
-	DiscordScopes         string `json:"discordScopes"`
-	ActivityName          string `json:"activityName"`
-	JellyfinWatchingName  string `json:"jellyfinWatchingName"`
-	JellyfinListeningName string `json:"jellyfinListeningName"`
-	PlexWatchingName      string `json:"plexWatchingName"`
-	PlexListeningName     string `json:"plexListeningName"`
-	PollIntervalSeconds   int    `json:"pollIntervalSeconds"`
-	WatchDetailsFormat    string `json:"watchDetailsFormat"`
-	WatchStateFormat      string `json:"watchStateFormat"`
-	ListenDetailsFormat   string `json:"listenDetailsFormat"`
-	ListenStateFormat     string `json:"listenStateFormat"`
-	ArtRelay              string `json:"artRelay"`
+	DiscordRedirectURI    string   `json:"discordRedirectUri"`
+	DiscordScopes         string   `json:"discordScopes"`
+	ActivityName          string   `json:"activityName"`
+	JellyfinWatchingName  string   `json:"jellyfinWatchingName"`
+	JellyfinListeningName string   `json:"jellyfinListeningName"`
+	PlexWatchingName      string   `json:"plexWatchingName"`
+	PlexListeningName     string   `json:"plexListeningName"`
+	PollIntervalSeconds   int      `json:"pollIntervalSeconds"`
+	WatchDetailsFormat    string   `json:"watchDetailsFormat"`
+	WatchStateFormat      string   `json:"watchStateFormat"`
+	ListenDetailsFormat   string   `json:"listenDetailsFormat"`
+	ListenStateFormat     string   `json:"listenStateFormat"`
+	ArtRelay              string   `json:"artRelay"`
+	PlaybackPriority      []string `json:"playbackPriority"`
 }
 
 func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
@@ -491,6 +504,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		ListenHover:           s.cfg.ListenHoverMode(),
 		BadgeMode:             s.cfg.BadgeMode(),
 		ArtRelay:              s.cfg.ArtRelay,
+		PlaybackPriority:      s.cfg.PlaybackPriorityList(),
 		Defaults: defaultsview{
 			DiscordRedirectURI:    config.DefaultRedirectURI(s.cfg.ListenAddr),
 			DiscordScopes:         config.DefaultScopes,
@@ -505,6 +519,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 			ListenDetailsFormat:   config.DefaultListenDetailsFormat,
 			ListenStateFormat:     config.DefaultListenStateFormat,
 			ArtRelay:              config.DefaultArtRelay,
+			PlaybackPriority:      config.DefaultPlaybackPriority(),
 		},
 	}
 	w.Header().Set("Content-Type", "application/json")

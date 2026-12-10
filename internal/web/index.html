@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>homelab rpc</title>
+<title>homelabRPC</title>
 <link rel="stylesheet" href="/assets/7.css">
 <style>
   body {
@@ -223,7 +223,7 @@
   .fmt-legend .legend-title { font-weight: bold; margin-bottom: .2rem; }
   .legend-row { display: flex; gap: .4rem; align-items: baseline; margin: .12rem 0; }
   .legend-row code { flex: none; min-width: 7em; }
-  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg { text-align: center; margin-top: .5rem; }
+  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg, #prio-msg { text-align: center; margin-top: .5rem; }
   /* 7.css hides the real checkbox and paints the box on input+label; keep
      that pairing but stop .field label from forcing it to a block */
   .field input[type="checkbox"] + label { display: inline-flex; margin-bottom: 0; }
@@ -259,6 +259,23 @@
   #plex-server-list .server-row input[type="checkbox"] { position: absolute; width: 0; }
   /* same 1px checkmark nudge the toggle rows use */
   #plex-server-list .server-row input[type="checkbox"]:checked + label::after { top: -1px; }
+  /* playback priority: drag-to-reorder rows, the :: grip is the handle */
+  #prio-list { text-align: left; margin: .25rem 0; }
+  #prio-list .prio-item {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: .2rem 0;
+    padding: .2rem .5rem;
+    background: #e8e8e8;
+    border: 1px solid #b5b5b5;
+    border-radius: 2px;
+    cursor: grab;
+    user-select: none;
+  }
+  #prio-list .prio-item:hover { background: #dedede; }
+  #prio-list .prio-item.dragging { opacity: .5; }
+  #prio-list .prio-item .grip { font-weight: bold; letter-spacing: .15em; color: #666; }
   /* plex sign in: the pairing code is large monospace so it is easy to read
      out or type into plex.tv */
   .plex-code {
@@ -642,6 +659,15 @@
       <details id="general-details">
         <summary>general</summary>
         <div class="has-space">
+          <div class="field">
+            <label>playback priority</label>
+            <div id="prio-list"></div>
+            <div class="hint">drag to reorder. the topmost category that is actively playing gets the discord slot, priority breaks ties</div>
+          </div>
+          <div class="save-row">
+            <button id="prio-save" type="button" class="default">save priority</button>
+          </div>
+          <div id="prio-msg" style="display:none"></div>
           <div class="field">
             <label for="cfg-activity-name">global activity name override</label>
             <div class="field-row">
@@ -1231,6 +1257,7 @@
     $("cfg-plex-username").value = c.plexUsername || "";
     $("cfg-poll-interval").value = c.pollIntervalSeconds || "";
     $("cfg-art-relay").value = c.artRelay || defaults.artRelay || "off";
+    prioRender(c.playbackPriority || defaults.playbackPriority || []);
     $("cfg-jf-show-progress").checked = !!c.showProgress;
     $("cfg-jf-show-paused").checked = !!c.showPaused;
     // empty means "default lines", so the inputs show the default template
@@ -1245,6 +1272,64 @@
     $("cfg-jf-badge").value = c.badgeMode || "pause";
     $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
   }
+  // playback priority: a drag-to-reorder list. the four categories are fixed,
+  // only their order is the user's choice. saving hot-applies via /api/settings
+  const prioCategories = [
+    {key: "jellyfin_watch", label: "jellyfin watching"},
+    {key: "jellyfin_listen", label: "jellyfin listening"},
+    {key: "plex_watch", label: "plex watching"},
+    {key: "plex_listen", label: "plex listening"},
+  ];
+  const prioList = $("prio-list");
+  function prioRender(order) {
+    prioList.textContent = "";
+    const known = {};
+    for (const key of order || []) known[key] = true;
+    // stored order first, then any category missing from it
+    const cats = [];
+    for (const key of order || []) {
+      const def = prioCategories.find((c) => c.key === key);
+      if (def) cats.push(def);
+    }
+    for (const def of prioCategories) {
+      if (!known[def.key]) cats.push(def);
+    }
+    for (const def of cats) {
+      const row = document.createElement("div");
+      row.className = "prio-item";
+      row.draggable = true;
+      row.dataset.cat = def.key;
+      const grip = document.createElement("span");
+      grip.className = "grip";
+      grip.textContent = "::";
+      const label = document.createElement("span");
+      label.textContent = def.label;
+      row.append(grip, label);
+      prioList.append(row);
+    }
+  }
+  let prioDrag = null;
+  prioList.addEventListener("dragstart", (e) => {
+    prioDrag = e.target.closest(".prio-item");
+    if (prioDrag) prioDrag.classList.add("dragging");
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
+  });
+  prioList.addEventListener("dragend", () => {
+    if (prioDrag) prioDrag.classList.remove("dragging");
+    prioDrag = null;
+  });
+  prioList.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    const over = e.target.closest(".prio-item");
+    if (!prioDrag || !over || over === prioDrag) return;
+    const rect = over.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    prioList.insertBefore(prioDrag, after ? over.nextSibling : over);
+  });
+  bindSettingsSave("prio-save", "prio-msg", () => ({
+    playbackPriority: [...prioList.children].map((el) => el.dataset.cat),
+  }));
+
   loadConfig();
   $("general-details").addEventListener("toggle", () => {
     if ($("general-details").open) loadConfig();

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/hawwwwwk/homelabRPC/internal/config"
@@ -44,5 +45,26 @@ func TestApplyPlexNoURLs(t *testing.T) {
 	GeneralSettings{}.Apply(c)
 	if len(c.PlexURLs) != 1 || c.PlexURLs[0] != "http://env:32400" {
 		t.Errorf("plexUrls = %v, want the env value untouched", c.PlexURLs)
+	}
+}
+
+// TestApplyPlaybackPriority checks the stored order wins over the config and
+// an empty list keeps whatever the config already has.
+func TestApplyPlaybackPriority(t *testing.T) {
+	order := []string{"plex_watch", "jellyfin_watch", "plex_listen", "jellyfin_listen"}
+	c := &config.Config{PlaybackPriority: config.DefaultPlaybackPriority()}
+	GeneralSettings{PlaybackPriority: order}.Apply(c)
+	if got := c.PlaybackPriorityList(); !slices.Equal(got, order) {
+		t.Errorf("priority = %v, want the stored order", got)
+	}
+	// the applied slice is a copy, mutating the setting must not leak in
+	order[0] = "mutated"
+	if got := c.PlaybackPriorityList(); got[0] != "plex_watch" {
+		t.Errorf("priority = %v, want the stored order untouched", got)
+	}
+	c2 := &config.Config{PlaybackPriority: config.DefaultPlaybackPriority()}
+	GeneralSettings{}.Apply(c2)
+	if got := c2.PlaybackPriorityList(); !slices.Equal(got, config.DefaultPlaybackPriority()) {
+		t.Errorf("priority = %v, want the default kept for an empty setting", got)
 	}
 }

@@ -60,6 +60,14 @@ const (
 	DefaultListenStateFormat   = "{artists} | {album}"
 )
 
+// DefaultPlaybackPriority is the shipped order of the four categories that
+// compete for the discord slot: jellyfin watching first, then jellyfin
+// listening, plex watching, plex listening. the web ui can reorder them at
+// runtime and the order persists in settings.json.
+func DefaultPlaybackPriority() []string {
+	return []string{"jellyfin_watch", "jellyfin_listen", "plex_watch", "plex_listen"}
+}
+
 type Config struct {
 	ListenAddr          string
 	DataDir             string
@@ -114,6 +122,11 @@ type Config struct {
 	ListenStateFormat   string
 	ListenArt           string // "album" or "artist"
 	ListenHover         string // "off", "title" or "album": cover hover / third line on listening cards
+
+	// prioMu guards the playback priority order below: the web ui rewrites
+	// it at runtime while the poll loop reads it, same deal as nameMu.
+	prioMu           sync.RWMutex
+	PlaybackPriority []string // category order, highest priority first
 }
 
 // Formats holds the four presence line templates (empty = default behavior).
@@ -159,6 +172,7 @@ func Load() (*Config, error) {
 		ShowPaused:            envBool("SHOW_PAUSED", true),
 		ListenArt:             env("LISTEN_ART", DefaultListenArt),
 		ListenHover:           env("LISTEN_HOVER", DefaultListenHover),
+		PlaybackPriority:      DefaultPlaybackPriority(),
 	}
 	return c, nil
 }
@@ -306,6 +320,49 @@ func (c *Config) SetListenHoverMode(mode string) {
 	c.fmtMu.Lock()
 	defer c.fmtMu.Unlock()
 	c.ListenHover = mode
+}
+
+// PlaybackPriorityList returns the playback category priority order, highest
+// priority first. The web ui rewrites it at runtime while the poll loop reads
+// it, so callers go through here instead of touching the field. The result is
+// a copy: mutating it never affects the config. An empty stored order falls
+// back to the shipped default so configs built without Load still work.
+func (c *Config) PlaybackPriorityList() []string {
+	c.prioMu.RLock()
+	defer c.prioMu.RUnlock()
+	if len(c.PlaybackPriority) == 0 {
+		return DefaultPlaybackPriority()
+	}
+	return append([]string(nil), c.PlaybackPriority...)
+}
+
+// SetPlaybackPriority replaces the playback category priority order under the
+// config lock. The slice is copied, so the caller keeps ownership of it.
+func (c *Config) SetPlaybackPriority(p []string) {
+	c.prioMu.Lock()
+	defer c.prioMu.Unlock()
+	c.PlaybackPriority = append([]string(nil), p...)
+}
+
+// ValidPlaybackPriority reports whether p is a permutation of the four known
+// categories, each listed exactly once.
+func ValidPlaybackPriority(p []string) bool {
+	if len(p) != 4 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, k := range p {
+		if seen[k] {
+			return false
+		}
+		switch k {
+		case "jellyfin_watch", "jellyfin_listen", "plex_watch", "plex_listen":
+		default:
+			return false
+		}
+		seen[k] = true
+	}
+	return true
 }
 
 // DefaultRedirectURI builds the oauth callback url from the listen port, so

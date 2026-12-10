@@ -416,3 +416,51 @@ func TestPreviewImageRejectsUnknownPreference(t *testing.T) {
 		t.Error("ValidArtPreference accepted or rejected the wrong values")
 	}
 }
+
+func TestSelectByPriority(t *testing.T) {
+	jfWatch := &NowPlaying{Source: "jellyfin", MediaType: "Movie"}
+	jfListen := &NowPlaying{Source: "jellyfin", MediaType: "Audio"}
+	plexWatch := &NowPlaying{Source: "plex", MediaType: "Movie"}
+	defaultOrder := []string{"jellyfin_watch", "jellyfin_listen", "plex_watch", "plex_listen"}
+	revOrder := []string{"plex_watch", "plex_listen", "jellyfin_watch", "jellyfin_listen"}
+
+	// nil sides pass through
+	if got := SelectByPriority(nil, plexWatch, defaultOrder); got != plexWatch {
+		t.Errorf("SelectByPriority(nil, plex) = %+v, want plex", got)
+	}
+	if got := SelectByPriority(jfWatch, nil, defaultOrder); got != jfWatch {
+		t.Errorf("SelectByPriority(jf, nil) = %+v, want jellyfin", got)
+	}
+
+	// playing beats paused regardless of priority
+	pausedJf := &NowPlaying{Source: "jellyfin", MediaType: "Movie", Paused: true}
+	if got := SelectByPriority(pausedJf, plexWatch, defaultOrder); got != plexWatch {
+		t.Errorf("playing plex vs paused top-rank jellyfin = %+v, want plex", got)
+	}
+	if got := SelectByPriority(plexWatch, pausedJf, revOrder); got != plexWatch {
+		t.Errorf("playing plex vs paused jellyfin with reversed order = %+v, want plex", got)
+	}
+
+	// both playing: priority breaks the tie
+	if got := SelectByPriority(jfWatch, plexWatch, defaultOrder); got != jfWatch {
+		t.Errorf("jf watch vs plex watch, default order = %+v, want jellyfin", got)
+	}
+	if got := SelectByPriority(jfWatch, plexWatch, revOrder); got != plexWatch {
+		t.Errorf("jf watch vs plex watch, reversed order = %+v, want plex", got)
+	}
+	if got := SelectByPriority(jfListen, plexWatch, defaultOrder); got != jfListen {
+		t.Errorf("jf listen vs plex watch, default order = %+v, want jellyfin listening", got)
+	}
+
+	// both paused: priority still breaks the tie
+	pausedPlex := &NowPlaying{Source: "plex", MediaType: "Movie", Paused: true}
+	if got := SelectByPriority(pausedJf, pausedPlex, revOrder); got != pausedPlex {
+		t.Errorf("both paused, reversed order = %+v, want plex", got)
+	}
+
+	// music counts as listening
+	music := &NowPlaying{Source: "plex", MediaType: "Music"}
+	if got := SelectByPriority(music, plexWatch, defaultOrder); got != plexWatch {
+		t.Errorf("plex music vs plex watch = %+v, want watch to rank higher", got)
+	}
+}

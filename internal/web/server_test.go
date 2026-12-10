@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -893,5 +894,94 @@ func TestStatusPreviewUsesPlex(t *testing.T) {
 	}
 	if d.Activity.CoverURL == "" {
 		t.Error("cover url missing, want the plex artwork url")
+	}
+}
+
+// TestPlaybackPrioritySettingsSave checks the reorderable priority list: a
+// valid order hot-applies and persists, invalid orders are rejected without
+// touching the running config, and an omitted field keeps the current order.
+func TestPlaybackPrioritySettingsSave(t *testing.T) {
+	cfg := &config.Config{
+		JellyfinURL: "http://jellyfin.example", JellyfinAPIKey: "key",
+		PlaybackPriority: config.DefaultPlaybackPriority(),
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.Default()
+	oauth := discord.NewOAuth(cfg, store, log)
+	gw := discord.NewGateway(oauth, "client-id", false, log)
+	jelly := sources.NewJellyfin(cfg, log)
+	srv := New(cfg, oauth, gw, jelly, sources.NewPlex(cfg, log), prefs, log)
+
+	order := []string{"plex_watch", "jellyfin_watch", "plex_listen", "jellyfin_listen"}
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings",
+		strings.NewReader(`{"playbackPriority":["plex_watch","jellyfin_watch","plex_listen","jellyfin_listen"]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	if got := cfg.PlaybackPriorityList(); !slices.Equal(got, order) {
+		t.Errorf("cfg priority = %v, want %v", got, order)
+	}
+	if stored := prefs.Get().General.PlaybackPriority; !slices.Equal(stored, order) {
+		t.Errorf("stored priority = %v, want %v", stored, order)
+	}
+
+	for _, body := range []string{
+		`{"playbackPriority":["jellyfin_watch"]}`,
+		`{"playbackPriority":["jellyfin_watch","jellyfin_listen","plex_watch","plex_watch"]}`,
+		`{"playbackPriority":["jellyfin_watch","jellyfin_listen","plex_watch","sonarr"]}`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("save %s: status = %d, want 400", body, rec.Code)
+		}
+	}
+	if got := cfg.PlaybackPriorityList(); !slices.Equal(got, order) {
+		t.Errorf("cfg priority = %v after rejected saves, want %v", got, order)
+	}
+
+	// an omitted field keeps the current order
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"showProgress":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	if got := cfg.PlaybackPriorityList(); !slices.Equal(got, order) {
+		t.Errorf("cfg priority = %v after unrelated save, want %v", got, order)
+	}
+}
+
+// TestHandleConfigGetServesPlaybackPriority checks the general settings view
+// ships the current order plus the shipped default for the reset path.
+func TestHandleConfigGetServesPlaybackPriority(t *testing.T) {
+	cfg := &config.Config{ListenAddr: ":8097"}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(cfg, nil, nil, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/config", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var v configView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(v.PlaybackPriority, config.DefaultPlaybackPriority()) {
+		t.Errorf("playbackPriority = %v, want the shipped default", v.PlaybackPriority)
+	}
+	if !slices.Equal(v.Defaults.PlaybackPriority, config.DefaultPlaybackPriority()) {
+		t.Errorf("defaults.playbackPriority = %v, want the shipped default", v.Defaults.PlaybackPriority)
 	}
 }

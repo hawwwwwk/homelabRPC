@@ -669,17 +669,54 @@ func padSquarePNG(src []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// PreferPlayback merges two sources' results: the actively playing one wins,
-// and when both are paused (or both playing) the first argument wins. Either
+// category returns the playback category the item competes in: its source
+// combined with watching vs listening. audio media (jellyfin and plex both
+// report "Audio", "Music" also counts) is listening, everything else is
+// watching.
+func (np *NowPlaying) category() string {
+	if np == nil {
+		return ""
+	}
+	mode := "watch"
+	if np.MediaType == "Audio" || np.MediaType == "Music" {
+		mode = "listen"
+	}
+	return np.Source + "_" + mode
+}
+
+// categoryRank returns the position of the item's category in the priority
+// order. unknown or missing categories rank last.
+func categoryRank(priority []string, np *NowPlaying) int {
+	cat := np.category()
+	for i, k := range priority {
+		if k == cat {
+			return i
+		}
+	}
+	return len(priority)
+}
+
+// SelectByPriority picks between two sources' results. An actively playing
+// item beats a paused one regardless of the priority order. When both share
+// the same play state the configured category priority breaks the tie. Either
 // side may be nil.
-func PreferPlayback(a, b *NowPlaying) *NowPlaying {
+func SelectByPriority(a, b *NowPlaying, priority []string) *NowPlaying {
 	if a == nil {
 		return b
 	}
-	if b == nil || !a.Paused || b.Paused {
+	if b == nil {
 		return a
 	}
-	return b
+	if a.Paused != b.Paused {
+		if a.Paused {
+			return b
+		}
+		return a
+	}
+	if categoryRank(priority, b) < categoryRank(priority, a) {
+		return b
+	}
+	return a
 }
 
 func stateLine(it item) string {

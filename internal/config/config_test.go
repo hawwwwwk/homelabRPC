@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"slices"
 	"testing"
 )
 
@@ -168,6 +169,61 @@ func TestValidArtRelay(t *testing.T) {
 	for _, mode := range []string{"", "OFF", "pomf", "catbox", "imgur"} {
 		if ValidArtRelay(mode) {
 			t.Errorf("ValidArtRelay(%q) = true, want false", mode)
+		}
+	}
+}
+
+func TestPlaybackPriorityDefaultOrder(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"jellyfin_watch", "jellyfin_listen", "plex_watch", "plex_listen"}
+	if got := c.PlaybackPriorityList(); !slices.Equal(got, want) {
+		t.Errorf("PlaybackPriorityList() = %v, want %v", got, want)
+	}
+}
+
+func TestPlaybackPriorityListCopies(t *testing.T) {
+	// a config built without Load has no stored order and falls back to the
+	// shipped default, which must also come back as a copy
+	c := &Config{}
+	got := c.PlaybackPriorityList()
+	got[0] = "mutated"
+	if again := c.PlaybackPriorityList(); again[0] != "jellyfin_watch" {
+		t.Errorf("mutating the returned slice changed the config: %v", again)
+	}
+}
+
+func TestSetPlaybackPriority(t *testing.T) {
+	c := &Config{}
+	order := []string{"plex_listen", "plex_watch", "jellyfin_listen", "jellyfin_watch"}
+	c.SetPlaybackPriority(order)
+	order[0] = "mutated"
+	if got := c.PlaybackPriorityList(); !slices.Equal(got, []string{"plex_listen", "plex_watch", "jellyfin_listen", "jellyfin_watch"}) {
+		t.Errorf("PlaybackPriorityList() = %v, want the stored order as a copy", got)
+	}
+}
+
+func TestValidPlaybackPriority(t *testing.T) {
+	if !ValidPlaybackPriority(DefaultPlaybackPriority()) {
+		t.Error("the shipped default order should be valid")
+	}
+	if !ValidPlaybackPriority([]string{"plex_listen", "plex_watch", "jellyfin_listen", "jellyfin_watch"}) {
+		t.Error("a reversed permutation should be valid")
+	}
+	bad := [][]string{
+		nil,
+		{},
+		{"jellyfin_watch"},
+		{"jellyfin_watch", "jellyfin_listen", "plex_watch"},
+		{"jellyfin_watch", "jellyfin_listen", "plex_watch", "plex_watch"},
+		{"jellyfin_watch", "jellyfin_listen", "plex_watch", "jellyfin_watch"},
+		{"jellyfin_watch", "jellyfin_listen", "plex_watch", "sonarr"},
+	}
+	for _, p := range bad {
+		if ValidPlaybackPriority(p) {
+			t.Errorf("ValidPlaybackPriority(%v) = true, want false", p)
 		}
 	}
 }

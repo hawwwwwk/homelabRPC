@@ -52,6 +52,9 @@ type GeneralSettings struct {
 	// pointer for the same reason: "off" is a valid backend, so nil has to
 	// mean "not set" instead of reusing the empty string
 	ArtRelay *string `json:"art_relay,omitempty"`
+	// playback category order, highest priority first. empty means "use the
+	// shipped default", so saving never wipes an order the user didn't touch
+	PlaybackPriority []string `json:"playback_priority,omitempty"`
 }
 
 // Apply overrides the given config with every non-empty setting, mirroring
@@ -138,6 +141,9 @@ func (g GeneralSettings) Apply(c *config.Config) {
 	}
 	if g.ArtRelay != nil {
 		c.ArtRelay = *g.ArtRelay
+	}
+	if len(g.PlaybackPriority) > 0 {
+		c.PlaybackPriority = append([]string(nil), g.PlaybackPriority...)
 	}
 }
 
