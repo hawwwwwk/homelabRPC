@@ -12,7 +12,7 @@ func TestDefaultDiscordClientIDShips(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.DiscordClientID != defaultDiscordClientID {
-		t.Errorf("clientID = %q; want shipped default %q", c.DiscordClientID, defaultDiscordClientID)
+		t.Errorf("clientID = %q, want shipped default %q", c.DiscordClientID, defaultDiscordClientID)
 	}
 }
 
@@ -23,7 +23,7 @@ func TestEnvOverridesClientID(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.DiscordClientID != "custom-id" {
-		t.Errorf("clientID = %q; want custom-id", c.DiscordClientID)
+		t.Errorf("clientID = %q, want custom-id", c.DiscordClientID)
 	}
 }
 
@@ -34,7 +34,7 @@ func TestValidateSkipsClientID(t *testing.T) {
 		JellyfinAPIKey:      "key",
 	}
 	if err := c.Validate(); err != nil {
-		t.Errorf("Validate() = %v; want nil (client id is not required)", err)
+		t.Errorf("Validate() = %v, want nil (client id is not required)", err)
 	}
 }
 
@@ -45,7 +45,7 @@ func TestDefaultRedirectURIUsesListenPort(t *testing.T) {
 		{":", "http://localhost:8097/auth/discord/callback"},
 	} {
 		if got := DefaultRedirectURI(tc.addr); got != tc.want {
-			t.Errorf("DefaultRedirectURI(%q) = %q; want %q", tc.addr, got, tc.want)
+			t.Errorf("DefaultRedirectURI(%q) = %q, want %q", tc.addr, got, tc.want)
 		}
 	}
 }
@@ -58,7 +58,7 @@ func TestLoadRedirectFollowsListenAddr(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.DiscordRedirectURI != "http://localhost:1234/auth/discord/callback" {
-		t.Errorf("redirect = %q; want port 1234 in callback", c.DiscordRedirectURI)
+		t.Errorf("redirect = %q, want port 1234 in callback", c.DiscordRedirectURI)
 	}
 }
 
@@ -70,7 +70,7 @@ func TestPresenceTogglesDefaultOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !c.ShowProgress || !c.ShowPaused {
-		t.Errorf("showProgress = %v, showPaused = %v; want both true by default", c.ShowProgress, c.ShowPaused)
+		t.Errorf("showProgress = %v, showPaused = %v, want both true by default", c.ShowProgress, c.ShowPaused)
 	}
 }
 
@@ -82,7 +82,7 @@ func TestPresenceTogglesEnvOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.ShowProgress || c.ShowPaused {
-		t.Errorf("showProgress = %v, showPaused = %v; want both false", c.ShowProgress, c.ShowPaused)
+		t.Errorf("showProgress = %v, showPaused = %v, want both false", c.ShowProgress, c.ShowPaused)
 	}
 }
 
@@ -93,7 +93,7 @@ func TestArtRelayDefaultIsPomf(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.ArtRelay != DefaultArtRelay {
-		t.Errorf("ArtRelay = %q; want default %q", c.ArtRelay, DefaultArtRelay)
+		t.Errorf("ArtRelay = %q, want default %q", c.ArtRelay, DefaultArtRelay)
 	}
 }
 
@@ -104,19 +104,19 @@ func TestArtRelayEnvOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.ArtRelay != "off" {
-		t.Errorf("ArtRelay = %q; want off", c.ArtRelay)
+		t.Errorf("ArtRelay = %q, want off", c.ArtRelay)
 	}
 }
 
 func TestValidArtRelay(t *testing.T) {
 	for _, mode := range []string{"off", "pomf", "litterbox"} {
 		if !ValidArtRelay(mode) {
-			t.Errorf("ValidArtRelay(%q) = false; want true", mode)
+			t.Errorf("ValidArtRelay(%q) = false, want true", mode)
 		}
 	}
 	for _, mode := range []string{"", "OFF", "catbox", "imgur"} {
 		if ValidArtRelay(mode) {
-			t.Errorf("ValidArtRelay(%q) = true; want false", mode)
+			t.Errorf("ValidArtRelay(%q) = true, want false", mode)
 		}
 	}
 }

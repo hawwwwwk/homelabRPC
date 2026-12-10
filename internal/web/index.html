@@ -525,7 +525,7 @@
             <span id="plex-text">{{if eq .PlexState "ok"}}reachable{{else if eq .PlexState "warn"}}checking...{{else}}unreachable{{end}}</span>
           </div>
           {{else}}
-          <div class="hint">plex is not configured; sign in under connection to link your account</div>
+          <div class="hint">plex is not configured, sign in under connection to link your account</div>
           {{end}}
           <details id="plex-conn-details">
             <summary>connection</summary>
@@ -545,7 +545,7 @@
                 <div class="save-row">
                   <button id="plex-signin-open" type="button" class="default">open plex.tv</button>
                 </div>
-                <div class="hint" style="text-align:center">a plex tab will open; sign in there and approve this device, this page updates on its own</div>
+                <div class="hint" style="text-align:center">a plex tab will open, sign in there and approve this device, this page updates on its own</div>
                 <details id="plex-signin-code-details">
                   <summary>the link did not work?</summary>
                   <div class="plex-code" id="plex-signin-code"></div>
@@ -582,7 +582,8 @@
                   <option value="pomf">pomf.lain.la</option>
                   <option value="litterbox">litterbox (catbox)</option>
                 </select>
-                <div class="hint">uploads artwork from lan-only plex servers to a public temp host so discord can load it; litterbox deletes files after 72 hours</div>
+                <div class="hint">uploads artwork from lan-only plex servers to a public temp host so discord can load it</div>
+                <div class="hint">litterbox deletes files after 72 hours</div>
               </div>
               <div class="save-row">
                 <button id="plex-conn-save" type="button" class="default">save</button>
@@ -877,7 +878,7 @@
     });
   }
 
-  // template inputs show the default text; saving it unchanged means "use
+  // template inputs show the default text. saving it unchanged means "use
   // the source default", so an empty template is stored instead
   const fmtVal = (id, def) => {
     const v = $(id).value.trim();
@@ -914,7 +915,7 @@
     badgeMode: $("cfg-jf-badge").value,
   }));
 
-  // saving general-level config restarts the server; poll until it's back
+  // saving general-level config restarts the server. poll until it's back
   async function waitRestart(msgEl) {
     showMsg(msgEl, "saved, restarting server...", true);
     for (let i = 0; i < 60; i++) {
@@ -953,7 +954,7 @@
     waitRestart($("jf-conn-msg"));
   });
 
-  // same deal for plex: the url/username overrides save through /api/config;
+  // same deal for plex: the url/username overrides save through /api/config.
   // the token is only ever set by the sign-in flow above
   $("plex-conn-save").addEventListener("click", async () => {
     const body = {
@@ -1064,7 +1065,7 @@
     if (!v) {
       plexPollFails++;
       // after a few failed checks in a row, surface the error instead of
-      // waiting silently forever; keep polling in case it recovers
+      // waiting silently forever. keep polling in case it recovers
       if (plexPollFails >= 3 && errMsg) {
         plexUI.pendingMsg.textContent = errMsg;
       }

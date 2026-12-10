@@ -18,7 +18,7 @@ import (
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 )
 
-// newTestPlex builds a source with the art relay disabled; tests that exercise
+// newTestPlex builds a source with the art relay disabled. tests that exercise
 // relaying build their own with a fake host.
 func newTestPlex(cfg *config.Config) *PlexSource {
 	s := NewPlex(cfg, slog.Default())
@@ -67,20 +67,20 @@ func TestPlexPollPlaybackTiming(t *testing.T) {
 	}
 	firstStart := np.Start
 	if firstStart.IsZero() || firstStart.Before(t0.Add(-60*time.Second)) || firstStart.After(t1.Add(-60*time.Second)) {
-		t.Errorf("start = %v; want within [%v, %v]", firstStart, t0.Add(-60*time.Second), t1.Add(-60*time.Second))
+		t.Errorf("start = %v, want within [%v, %v]", firstStart, t0.Add(-60*time.Second), t1.Add(-60*time.Second))
 	}
 	if np.Duration != 8520*time.Second || np.Paused || np.Source != "plex" {
-		t.Errorf("got duration=%v paused=%t source=%q; want 2h22m false plex", np.Duration, np.Paused, np.Source)
+		t.Errorf("got duration=%v paused=%t source=%q, want 2h22m false plex", np.Duration, np.Paused, np.Source)
 	}
 
 	// same position a moment later: the timer must not move
 	if np = feed(t, plexXML(60_000, "playing")); !np.Start.Equal(firstStart) {
-		t.Errorf("start = %v; want unchanged %v", np.Start, firstStart)
+		t.Errorf("start = %v, want unchanged %v", np.Start, firstStart)
 	}
 
 	// paused: the timer drops entirely
 	if np = feed(t, plexXML(60_000, "paused")); !np.Start.IsZero() || !np.Paused {
-		t.Errorf("paused poll: start=%v paused=%t; want zero start, paused", np.Start, np.Paused)
+		t.Errorf("paused poll: start=%v paused=%t, want zero start, paused", np.Start, np.Paused)
 	}
 
 	// resumed after the pause: re-anchored to (poll time - 61s)
@@ -92,12 +92,12 @@ func TestPlexPollPlaybackTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	if np.Start.IsZero() || np.Start.Before(t0.Add(-61*time.Second)) || np.Start.After(t1.Add(-61*time.Second)) {
-		t.Errorf("resumed start = %v; want within [%v, %v]", np.Start, t0.Add(-61*time.Second), t1.Add(-61*time.Second))
+		t.Errorf("resumed start = %v, want within [%v, %v]", np.Start, t0.Add(-61*time.Second), t1.Add(-61*time.Second))
 	}
 
 	// a 60s seek jumps the anchor past the 2s reporting-lag threshold
 	if np = feed(t, plexXML(121_000, "playing")); np.Start.IsZero() {
-		t.Error("seeked start is zero; want re-anchored")
+		t.Error("seeked start is zero, want re-anchored")
 	}
 }
 
@@ -126,23 +126,23 @@ func TestPlexPollEpisodeMapping(t *testing.T) {
 		t.Fatal("expected a now playing item")
 	}
 	if np.Source != "plex" || np.ItemID != "12" || np.MediaType != "Episode" {
-		t.Errorf("got source=%q id=%q type=%q; want plex 12 Episode", np.Source, np.ItemID, np.MediaType)
+		t.Errorf("got source=%q id=%q type=%q, want plex 12 Episode", np.Source, np.ItemID, np.MediaType)
 	}
 	if np.Title != "Some Show" {
-		t.Errorf("title = %q; want the series name", np.Title)
+		t.Errorf("title = %q, want the series name", np.Title)
 	}
 	if np.State != "S1E2 | The Pilot" {
-		t.Errorf("state = %q; want S1E2 | The Pilot", np.State)
+		t.Errorf("state = %q, want S1E2 | The Pilot", np.State)
 	}
 	if np.Season != 1 || np.EpisodeNum != 2 || np.EpisodeName != "The Pilot" || np.Year != 2024 {
-		t.Errorf("got season=%d ep=%d name=%q year=%d; want 1 2 The Pilot 2024", np.Season, np.EpisodeNum, np.EpisodeName, np.Year)
+		t.Errorf("got season=%d ep=%d name=%q year=%d, want 1 2 The Pilot 2024", np.Season, np.EpisodeNum, np.EpisodeName, np.Year)
 	}
 	// the series name must not leak into the music template fields
 	if np.Artists != "" || np.Album != "" {
-		t.Errorf("got artists=%q album=%q; want empty on episodes", np.Artists, np.Album)
+		t.Errorf("got artists=%q album=%q, want empty on episodes", np.Artists, np.Album)
 	}
 	if np.Duration != 22*time.Minute {
-		t.Errorf("duration = %v; want 22m", np.Duration)
+		t.Errorf("duration = %v, want 22m", np.Duration)
 	}
 }
 
@@ -167,13 +167,13 @@ func TestPlexPollTrackMapping(t *testing.T) {
 		t.Fatal("expected a now playing item")
 	}
 	if np.MediaType != "Audio" || np.Title != "Some Track" {
-		t.Errorf("got type=%q title=%q; want Audio Some Track", np.MediaType, np.Title)
+		t.Errorf("got type=%q title=%q, want Audio Some Track", np.MediaType, np.Title)
 	}
 	if np.Artists != "Artist Name" || np.Album != "Album Name" {
-		t.Errorf("got artists=%q album=%q; want Artist Name / Album Name", np.Artists, np.Album)
+		t.Errorf("got artists=%q album=%q, want Artist Name / Album Name", np.Artists, np.Album)
 	}
 	if np.State != "Artist Name | Album Name" {
-		t.Errorf("state = %q; want Artist Name | Album Name", np.State)
+		t.Errorf("state = %q, want Artist Name | Album Name", np.State)
 	}
 }
 
@@ -195,7 +195,7 @@ func TestPlexPollMovieYearFallback(t *testing.T) {
 		t.Fatal("expected a now playing item")
 	}
 	if np.MediaType != "Movie" || np.Year != 2008 || np.State != "" {
-		t.Errorf("got type=%q year=%d state=%q; want Movie 2008 empty state", np.MediaType, np.Year, np.State)
+		t.Errorf("got type=%q year=%d state=%q, want Movie 2008 empty state", np.MediaType, np.Year, np.State)
 	}
 }
 
@@ -226,10 +226,10 @@ func TestPlexPollUsernameFilter(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.filtered && np != nil {
-				t.Errorf("got np=%+v; want nil (filtered out)", np)
+				t.Errorf("got np=%+v, want nil (filtered out)", np)
 			}
 			if !c.filtered && np == nil {
-				t.Error("got nil; want a now playing item")
+				t.Error("got nil, want a now playing item")
 			}
 		})
 	}
@@ -252,7 +252,7 @@ func TestPlexPollPrefersPlayingSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if np == nil || np.Title != "Active One" {
-		t.Errorf("got %v; want the playing session", np)
+		t.Errorf("got %v, want the playing session", np)
 	}
 }
 
@@ -274,7 +274,7 @@ func TestPlexArtworkURLs(t *testing.T) {
 		}
 		// episodes point at the series, not the episode itself
 		if want := "http://pad.example/art/plex/10"; np.ImageURL != want {
-			t.Errorf("image URL = %q; want %q", np.ImageURL, want)
+			t.Errorf("image URL = %q, want %q", np.ImageURL, want)
 		}
 	})
 
@@ -287,7 +287,7 @@ func TestPlexArtworkURLs(t *testing.T) {
 		}
 		want := server.URL + "/library/series/10/poster.jpg?X-Plex-Token=test-token"
 		if np.ImageURL != want {
-			t.Errorf("image URL = %q; want %q", np.ImageURL, want)
+			t.Errorf("image URL = %q, want %q", np.ImageURL, want)
 		}
 	})
 }
@@ -328,7 +328,7 @@ func TestPlexArtworkRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if np.ImageURL != relayURL {
-		t.Errorf("image URL = %q; want the relayed url %q", np.ImageURL, relayURL)
+		t.Errorf("image URL = %q, want the relayed url %q", np.ImageURL, relayURL)
 	}
 
 	// the next poll must be served from the relay cache
@@ -336,10 +336,10 @@ func TestPlexArtworkRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if np.ImageURL != relayURL {
-		t.Errorf("cached image URL = %q; want the relayed url %q", np.ImageURL, relayURL)
+		t.Errorf("cached image URL = %q, want the relayed url %q", np.ImageURL, relayURL)
 	}
 	if relayUploads != 1 {
-		t.Errorf("relay uploads = %d; want 1", relayUploads)
+		t.Errorf("relay uploads = %d, want 1", relayUploads)
 	}
 }
 
@@ -365,7 +365,7 @@ func TestPlexArtworkRelayFallback(t *testing.T) {
 	}
 	want := server.URL + "/library/items/5/poster.jpg?X-Plex-Token=test-token"
 	if np.ImageURL != want {
-		t.Errorf("image URL = %q; want the lan fallback %q", np.ImageURL, want)
+		t.Errorf("image URL = %q, want the lan fallback %q", np.ImageURL, want)
 	}
 }
 
@@ -394,7 +394,7 @@ func TestIsLanIP(t *testing.T) {
 			t.Fatalf("test bug: %q is not an ip", c.ip)
 		}
 		if got := isLanIP(ip); got != c.want {
-			t.Errorf("isLanIP(%q) = %t; want %t", c.ip, got, c.want)
+			t.Errorf("isLanIP(%q) = %t, want %t", c.ip, got, c.want)
 		}
 	}
 }
@@ -412,7 +412,7 @@ func TestPlexHostIsLan(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := plexHostIsLan(context.Background(), c.url); got != c.want {
-			t.Errorf("plexHostIsLan(%q) = %t; want %t", c.url, got, c.want)
+			t.Errorf("plexHostIsLan(%q) = %t, want %t", c.url, got, c.want)
 		}
 	}
 }
@@ -430,7 +430,7 @@ func TestDashedIPv4(t *testing.T) {
 	}
 	for s, want := range cases {
 		if got := dashedIPv4(s); got != want {
-			t.Errorf("dashedIPv4(%q) = %t; want %t", s, got, want)
+			t.Errorf("dashedIPv4(%q) = %t, want %t", s, got, want)
 		}
 	}
 }
@@ -453,7 +453,7 @@ func TestPlexSeriesArtworkPNG(t *testing.T) {
 	var metaLookups, imageLookups int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Plex-Token") != "test-token" {
-			t.Errorf("X-Plex-Token = %q; want test-token", r.Header.Get("X-Plex-Token"))
+			t.Errorf("X-Plex-Token = %q, want test-token", r.Header.Get("X-Plex-Token"))
 		}
 		switch r.URL.Path {
 		case "/library/metadata/12":
@@ -475,14 +475,14 @@ func TestPlexSeriesArtworkPNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ctype != "image/png" {
-		t.Errorf("ctype = %q; want image/png", ctype)
+		t.Errorf("ctype = %q, want image/png", ctype)
 	}
 	img, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if b := img.Bounds(); b.Dx() != artSize || b.Dy() != artSize {
-		t.Errorf("padded size = %dx%d; want %dx%d", b.Dx(), b.Dy(), artSize, artSize)
+		t.Errorf("padded size = %dx%d, want %dx%d", b.Dx(), b.Dy(), artSize, artSize)
 	}
 
 	// the second call is served from the cache
@@ -490,7 +490,7 @@ func TestPlexSeriesArtworkPNG(t *testing.T) {
 		t.Fatal(err)
 	}
 	if metaLookups != 1 || imageLookups != 1 {
-		t.Errorf("metadata lookups=%d image downloads=%d; want 1 and 1", metaLookups, imageLookups)
+		t.Errorf("metadata lookups=%d image downloads=%d, want 1 and 1", metaLookups, imageLookups)
 	}
 }
 
@@ -521,13 +521,13 @@ func TestPlexPollEmptyResetsPlayback(t *testing.T) {
 		t.Fatal(err)
 	}
 	if np != nil {
-		t.Errorf("got np=%+v; want nil", np)
+		t.Errorf("got np=%+v, want nil", np)
 	}
 	if source.CurrentPlayback() != nil {
 		t.Error("cached playback survived an empty session list")
 	}
 	if !source.Healthy() {
-		t.Error("healthy = false; want true after a successful poll")
+		t.Error("healthy = false, want true after a successful poll")
 	}
 }
 
@@ -545,7 +545,7 @@ func TestPlexStateLine(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if got := plexStateLine(c.sess); got != c.want {
-				t.Errorf("plexStateLine = %q; want %q", got, c.want)
+				t.Errorf("plexStateLine = %q, want %q", got, c.want)
 			}
 		})
 	}
@@ -553,11 +553,11 @@ func TestPlexStateLine(t *testing.T) {
 
 func TestNewArtRelay(t *testing.T) {
 	if r := newArtRelay("off", slog.Default()); r != nil {
-		t.Errorf("newArtRelay(\"off\") = %v; want nil so the source keeps lan urls", r)
+		t.Errorf("newArtRelay(\"off\") = %v, want nil so the source keeps lan urls", r)
 	}
 	for _, mode := range []string{"", "pomf", "litterbox"} {
 		if r := newArtRelay(mode, slog.Default()); r == nil {
-			t.Errorf("newArtRelay(%q) = nil; want a relay (empty defaults to pomf)", mode)
+			t.Errorf("newArtRelay(%q) = nil, want a relay (empty defaults to pomf)", mode)
 		}
 	}
 }
@@ -565,11 +565,11 @@ func TestNewArtRelay(t *testing.T) {
 func TestNewPlexHonorsArtRelay(t *testing.T) {
 	off := NewPlex(&config.Config{ArtRelay: "off"}, slog.Default())
 	if off.relay != nil {
-		t.Error("relay is set with ART_RELAY=off; want nil")
+		t.Error("relay is set with ART_RELAY=off, want nil")
 	}
 	on := NewPlex(&config.Config{ArtRelay: "litterbox"}, slog.Default())
 	if on.relay == nil {
-		t.Error("relay is nil with ART_RELAY=litterbox; want a relay")
+		t.Error("relay is nil with ART_RELAY=litterbox, want a relay")
 	}
 }
 
@@ -587,7 +587,7 @@ func TestPlexYear(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if got := plexYear(c.sess); got != c.want {
-				t.Errorf("plexYear = %d; want %d", got, c.want)
+				t.Errorf("plexYear = %d, want %d", got, c.want)
 			}
 		})
 	}

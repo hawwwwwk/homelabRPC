@@ -17,10 +17,10 @@ func TestCreatePinReturnsCodeAndLink(t *testing.T) {
 			return
 		}
 		if r.Method != http.MethodPost {
-			t.Errorf("method = %s; want POST", r.Method)
+			t.Errorf("method = %s, want POST", r.Method)
 		}
 		if r.URL.Query().Get("strong") != "true" {
-			t.Errorf("strong query = %q; want true", r.URL.Query().Get("strong"))
+			t.Errorf("strong query = %q, want true", r.URL.Query().Get("strong"))
 		}
 		if got := r.Header.Get("X-Plex-Client-Identifier"); got == "" {
 			t.Error("missing X-Plex-Client-Identifier header")
@@ -36,14 +36,14 @@ func TestCreatePinReturnsCodeAndLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pin.ID != 42 || pin.Code != "ABCD-1234" {
-		t.Errorf("pin = %+v; want id 42 code ABCD-1234", pin)
+		t.Errorf("pin = %+v, want id 42 code ABCD-1234", pin)
 	}
 	if pin.Link == "" {
 		t.Error("link missing")
 	}
 	// the link must carry the client id and code so plex pre-fills them
 	if !strings.Contains(pin.Link, "clientID=test-client-id") || !strings.Contains(pin.Link, "code=ABCD-1234") {
-		t.Errorf("link = %q; want it to carry clientID and code", pin.Link)
+		t.Errorf("link = %q, want it to carry clientID and code", pin.Link)
 	}
 }
 
@@ -63,15 +63,15 @@ func TestPollPinAuthorized(t *testing.T) {
 		t.Fatal(err)
 	}
 	if pin.AuthToken != "tok123" {
-		t.Errorf("authToken = %q; want tok123", pin.AuthToken)
+		t.Errorf("authToken = %q, want tok123", pin.AuthToken)
 	}
 	if pin.Expired {
-		t.Error("expired = true; want false")
+		t.Error("expired = true, want false")
 	}
 	// the ui keeps showing the auth link across polls, so the poll response
 	// must rebuild it even though the api payload has none
 	if !strings.Contains(pin.Link, "clientID=test-client-id") || !strings.Contains(pin.Link, "code=ABCD-1234") {
-		t.Errorf("link = %q; want it to carry clientID and code", pin.Link)
+		t.Errorf("link = %q, want it to carry clientID and code", pin.Link)
 	}
 }
 
@@ -87,7 +87,7 @@ func TestPollPinGoneIsExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !pin.Expired {
-		t.Error("expired = false; want true for a gone pin")
+		t.Error("expired = false, want true for a gone pin")
 	}
 }
 
@@ -98,7 +98,7 @@ func TestFetchUser(t *testing.T) {
 			return
 		}
 		if got := r.Header.Get("X-Plex-Token"); got != "tok123" {
-			t.Errorf("token header = %q; want tok123", got)
+			t.Errorf("token header = %q, want tok123", got)
 		}
 		_, _ = w.Write([]byte(`{"id":1,"uuid":"abc","username":"ethan","email":"e@example.com"}`))
 	}))
@@ -110,7 +110,7 @@ func TestFetchUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	if u.Username != "ethan" || u.Email != "e@example.com" {
-		t.Errorf("user = %+v; want ethan / e@example.com", u)
+		t.Errorf("user = %+v, want ethan / e@example.com", u)
 	}
 }
 
@@ -121,11 +121,11 @@ func TestFetchResourcesFiltersServers(t *testing.T) {
 			return
 		}
 		if r.URL.Query().Get("includeHttps") != "1" || r.URL.Query().Get("includeRelay") != "1" {
-			t.Errorf("query = %s; want includeHttps and includeRelay", r.URL.RawQuery)
+			t.Errorf("query = %s, want includeHttps and includeRelay", r.URL.RawQuery)
 		}
 		// one server (string provides), one shared provider (list provides),
 		// one non-server resource that must be filtered out. the numeric port
-		// mirrors what plex.tv actually sends; a wrong port type used to fail
+		// mirrors what plex.tv actually sends. a wrong port type used to fail
 		// the decode of the entire list.
 		_, _ = w.Write([]byte(`[
 			{"name":"Home","clientIdentifier":"home-1","provides":"server","owned":true,"accessToken":"srv-tok",
@@ -143,20 +143,20 @@ func TestFetchResourcesFiltersServers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(servers) != 2 {
-		t.Fatalf("servers = %d; want 2 (only server providers)", len(servers))
+		t.Fatalf("servers = %d, want 2 (only server providers)", len(servers))
 	}
 	if servers[0].Name != "Home" || !servers[0].Owned {
-		t.Errorf("first = %+v; want owned Home", servers[0])
+		t.Errorf("first = %+v, want owned Home", servers[0])
 	}
 	if servers[0].BestURI() != "http://10.0.0.5:32400" {
-		t.Errorf("best uri = %q; want the local direct connection", servers[0].BestURI())
+		t.Errorf("best uri = %q, want the local direct connection", servers[0].BestURI())
 	}
 	if got := servers[0].Token("acct-tok"); got != "srv-tok" {
-		t.Errorf("server token = %q; want its own accessToken", got)
+		t.Errorf("server token = %q, want its own accessToken", got)
 	}
 	// a resource with no accessToken falls back to the account token
 	if got := servers[1].Token("acct-tok"); got != "acct-tok" {
-		t.Errorf("fallback token = %q; want acct-tok", got)
+		t.Errorf("fallback token = %q, want acct-tok", got)
 	}
 }
 
@@ -169,13 +169,13 @@ func TestFlexStringsDecodesBothShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := []string{"server", "music"}; !reflect.DeepEqual([]string(w.Provides), want) {
-		t.Errorf("string form = %v; want %v", []string(w.Provides), want)
+		t.Errorf("string form = %v, want %v", []string(w.Provides), want)
 	}
 	if err := json.Unmarshal([]byte(`{"provides":["server"]}`), &w); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"server"}; !reflect.DeepEqual([]string(w.Provides), want) {
-		t.Errorf("list form = %v; want %v", []string(w.Provides), want)
+		t.Errorf("list form = %v, want %v", []string(w.Provides), want)
 	}
 }
 
@@ -188,26 +188,26 @@ func TestFlexPortDecodesBothShapes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if w.Port != 32400 {
-		t.Errorf("number form = %d; want 32400", w.Port)
+		t.Errorf("number form = %d, want 32400", w.Port)
 	}
 	if err := json.Unmarshal([]byte(`{"port":"32400"}`), &w); err != nil {
 		t.Fatal(err)
 	}
 	if w.Port != 32400 {
-		t.Errorf("string form = %d; want 32400", w.Port)
+		t.Errorf("string form = %d, want 32400", w.Port)
 	}
 	if err := json.Unmarshal([]byte(`{"port":null}`), &w); err != nil {
 		t.Fatal(err)
 	}
 	if w.Port != 0 {
-		t.Errorf("null = %d; want 0", w.Port)
+		t.Errorf("null = %d, want 0", w.Port)
 	}
 }
 
 func TestBestURIPrefersLocalThenDirectThenRelay(t *testing.T) {
 	relayOnly := Resource{Connections: []Connection{{URI: "https://r:32400", Relay: true}}}
 	if got := relayOnly.BestURI(); got != "https://r:32400" {
-		t.Errorf("relay only = %q; want the relay", got)
+		t.Errorf("relay only = %q, want the relay", got)
 	}
 	mixed := Resource{Connections: []Connection{
 		{URI: "https://relay:32400", Relay: true},
@@ -215,11 +215,11 @@ func TestBestURIPrefersLocalThenDirectThenRelay(t *testing.T) {
 		{URI: "http://local:32400", Local: true},
 	}}
 	if got := mixed.BestURI(); got != "http://local:32400" {
-		t.Errorf("mixed = %q; want the local direct connection", got)
+		t.Errorf("mixed = %q, want the local direct connection", got)
 	}
 	empty := Resource{}
 	if got := empty.BestURI(); got != "" {
-		t.Errorf("empty = %q; want empty", got)
+		t.Errorf("empty = %q, want empty", got)
 	}
 }
 
@@ -236,11 +236,11 @@ func TestConnectionURIsOrdersAndDedupes(t *testing.T) {
 	want := []string{"http://local:32400", "http://direct:32400", "https://relay:32400"}
 	got := r.ConnectionURIs()
 	if len(got) != len(want) {
-		t.Fatalf("uris = %q; want %q", got, want)
+		t.Fatalf("uris = %q, want %q", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("uris[%d] = %q; want %q (full: %q)", i, got[i], want[i], got)
+			t.Errorf("uris[%d] = %q, want %q (full: %q)", i, got[i], want[i], got)
 		}
 	}
 }
@@ -252,7 +252,7 @@ func TestLoadOrCreateClientIDStable(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(first) != 32 {
-		t.Errorf("client id = %q; want 32 hex chars", first)
+		t.Errorf("client id = %q, want 32 hex chars", first)
 	}
 	second, err := LoadOrCreateClientID(dir)
 	if err != nil {

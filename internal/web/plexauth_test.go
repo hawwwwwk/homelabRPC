@@ -77,7 +77,7 @@ func TestPlexSigninUnavailableWithoutClient(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signin", nil))
 	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("status = %d; want 503 when no plex client is wired", rec.Code)
+		t.Errorf("status = %d, want 503 when no plex client is wired", rec.Code)
 	}
 }
 
@@ -88,17 +88,17 @@ func TestPlexSigninStartReturnsCodeAndLink(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signin", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	var v map[string]string
 	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
 	if v["code"] != "ABCD-1234" {
-		t.Errorf("code = %q; want ABCD-1234", v["code"])
+		t.Errorf("code = %q, want ABCD-1234", v["code"])
 	}
 	if !strings.Contains(v["link"], "code=ABCD-1234") {
-		t.Errorf("link = %q; want it to carry the code", v["link"])
+		t.Errorf("link = %q, want it to carry the code", v["link"])
 	}
 }
 
@@ -125,12 +125,12 @@ func TestPlexSigninStatusPendingThenAuthorized(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v.State != "pending" {
-		t.Errorf("state = %q; want pending", v.State)
+		t.Errorf("state = %q, want pending", v.State)
 	}
 	// every pending poll must carry the link, or the ui's open button dies
 	// after the first poll
 	if !strings.Contains(v.Link, "code=ABCD-1234") {
-		t.Errorf("link = %q; want it to carry the code on pending polls", v.Link)
+		t.Errorf("link = %q, want it to carry the code on pending polls", v.Link)
 	}
 
 	// authorize the fake, poll again: now authorized with the server listed
@@ -141,13 +141,13 @@ func TestPlexSigninStatusPendingThenAuthorized(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v.State != "authorized" {
-		t.Fatalf("state = %q; want authorized", v.State)
+		t.Fatalf("state = %q, want authorized", v.State)
 	}
 	if v.User == nil || v.User.Name != "ethan" {
-		t.Errorf("user = %+v; want ethan", v.User)
+		t.Errorf("user = %+v, want ethan", v.User)
 	}
 	if len(v.Servers) != 1 || v.Servers[0].ID != "home-1" || v.Servers[0].URI != "http://10.0.0.5:32400" {
-		t.Errorf("servers = %+v; want the home server", v.Servers)
+		t.Errorf("servers = %+v, want the home server", v.Servers)
 	}
 
 	// a third poll returns the cached authorized state without re-resolving
@@ -158,10 +158,10 @@ func TestPlexSigninStatusPendingThenAuthorized(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v.State != "authorized" {
-		t.Errorf("state = %q; want cached authorized", v.State)
+		t.Errorf("state = %q, want cached authorized", v.State)
 	}
 	if fake.pollCount != polls {
-		t.Errorf("poll count = %d; want it unchanged (%d) once cached", fake.pollCount, polls)
+		t.Errorf("poll count = %d, want it unchanged (%d) once cached", fake.pollCount, polls)
 	}
 }
 
@@ -207,18 +207,18 @@ func TestPlexSigninSelectWritesSettingsAndRestarts(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signin/select", strings.NewReader(`{"server":"home-1"}`)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 (body %q)", rec.Code, rec.Body.String())
+		t.Fatalf("status = %d, want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 
 	got := prefs.Get().General
 	if got.PlexURL != up.URL {
-		t.Errorf("plexUrl = %q; want the reachable probe url %q (trailing slash trimmed)", got.PlexURL, up.URL)
+		t.Errorf("plexUrl = %q, want the reachable probe url %q (trailing slash trimmed)", got.PlexURL, up.URL)
 	}
 	if got.PlexToken != "srv-tok" {
-		t.Errorf("plexToken = %q; want the server's own accessToken", got.PlexToken)
+		t.Errorf("plexToken = %q, want the server's own accessToken", got.PlexToken)
 	}
 	if *sawToken != "srv-tok" {
-		t.Errorf("probe saw token %q; want srv-tok", *sawToken)
+		t.Errorf("probe saw token %q, want srv-tok", *sawToken)
 	}
 	select {
 	case <-restarted:
@@ -250,11 +250,11 @@ func TestPlexSigninSelectFailsWhenNothingReaches(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signin/select", strings.NewReader(`{"server":"antares-1"}`)))
 	if rec.Code != http.StatusBadGateway {
-		t.Fatalf("status = %d; want 502 when no connection answers", rec.Code)
+		t.Fatalf("status = %d, want 502 when no connection answers", rec.Code)
 	}
 	got := prefs.Get().General
 	if got.PlexURL != "" || got.PlexToken != "" {
-		t.Errorf("plex settings = %q/%q; want nothing saved for an unreachable server", got.PlexURL, got.PlexToken)
+		t.Errorf("plex settings = %q/%q, want nothing saved for an unreachable server", got.PlexURL, got.PlexToken)
 	}
 	select {
 	case <-restarted:
@@ -271,7 +271,7 @@ func TestPlexSigninSelectWithoutSignInFails(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signin/select", strings.NewReader(`{"server":"home-1"}`)))
 	if rec.Code != http.StatusBadRequest {
-		t.Errorf("status = %d; want 400 when not signed in", rec.Code)
+		t.Errorf("status = %d, want 400 when not signed in", rec.Code)
 	}
 }
 
@@ -294,11 +294,11 @@ func TestPlexSignoutClearsSettingsAndRestarts(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signout", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	got := prefs.Get().General
 	if got.PlexURL != "" || got.PlexToken != "" {
-		t.Errorf("plex settings = %q/%q; want both cleared", got.PlexURL, got.PlexToken)
+		t.Errorf("plex settings = %q/%q, want both cleared", got.PlexURL, got.PlexToken)
 	}
 	select {
 	case <-restarted:

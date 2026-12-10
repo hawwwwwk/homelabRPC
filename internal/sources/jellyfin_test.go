@@ -61,11 +61,11 @@ func TestPollPlaybackTiming(t *testing.T) {
 				t.Fatal("expected a now playing item")
 			}
 			if !np.Start.Equal(sample.start) || np.Duration != 1420*time.Second || np.Paused != sample.paused {
-				t.Errorf("got start=%v duration=%v paused=%t; want start=%v duration=23m40s paused=%t",
+				t.Errorf("got start=%v duration=%v paused=%t, want start=%v duration=23m40s paused=%t",
 					np.Start, np.Duration, np.Paused, sample.start, sample.paused)
 			}
 			if want := server.URL + "/Items/episode/Images/Primary?maxWidth=512"; np.ImageURL != want {
-				t.Errorf("image URL = %q; want %q", np.ImageURL, want)
+				t.Errorf("image URL = %q, want %q", np.ImageURL, want)
 			}
 		})
 	}
@@ -115,7 +115,7 @@ func TestPollEpisodeUsesSeriesBackdropByDefault(t *testing.T) {
 	}
 	want := server.URL + "/Items/series/Images/Backdrop?maxWidth=512&tag=backdrop-tag"
 	if np.ImageURL != want {
-		t.Errorf("image URL = %q; want %q", np.ImageURL, want)
+		t.Errorf("image URL = %q, want %q", np.ImageURL, want)
 	}
 
 	// second poll should be served from cache
@@ -123,7 +123,7 @@ func TestPollEpisodeUsesSeriesBackdropByDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	if imageLookups != 1 {
-		t.Errorf("image lookups = %d; want 1", imageLookups)
+		t.Errorf("image lookups = %d, want 1", imageLookups)
 	}
 }
 
@@ -141,7 +141,7 @@ func TestSetArtPreferenceClearsCacheAndReorders(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := source.ArtPreference(); got != "thumb" {
-		t.Errorf("ArtPreference = %q; want thumb", got)
+		t.Errorf("ArtPreference = %q, want thumb", got)
 	}
 
 	np, err := source.Poll(t.Context())
@@ -150,11 +150,11 @@ func TestSetArtPreferenceClearsCacheAndReorders(t *testing.T) {
 	}
 	// cache was cleared, so a fresh lookup happened
 	if imageLookups != 2 {
-		t.Errorf("image lookups = %d; want 2", imageLookups)
+		t.Errorf("image lookups = %d, want 2", imageLookups)
 	}
 	want := server.URL + "/Items/series/Images/Thumb?maxWidth=512&tag=thumb-tag"
 	if np.ImageURL != want {
-		t.Errorf("image URL = %q; want %q", np.ImageURL, want)
+		t.Errorf("image URL = %q, want %q", np.ImageURL, want)
 	}
 
 	if err := source.SetArtPreference("nope"); err == nil {
@@ -199,12 +199,12 @@ func TestPollSeriesWithNoImagesCachesCleanMiss(t *testing.T) {
 			t.Fatal("expected a now playing item")
 		}
 		if np.ImageURL != want {
-			t.Fatalf("poll %d: image URL = %q; want %q", i, np.ImageURL, want)
+			t.Fatalf("poll %d: image URL = %q, want %q", i, np.ImageURL, want)
 		}
 	}
 	// the miss is cached, so only the first poll hit the images endpoint
 	if imageLookups != 1 {
-		t.Errorf("image lookups = %d; want 1", imageLookups)
+		t.Errorf("image lookups = %d, want 1", imageLookups)
 	}
 }
 
@@ -238,10 +238,10 @@ func TestPollUsernameFilterAcceptsBothShapes(t *testing.T) {
 				t.Fatal(err)
 			}
 			if c.filtered && np != nil {
-				t.Errorf("got np=%+v; want nil (filtered out)", np)
+				t.Errorf("got np=%+v, want nil (filtered out)", np)
 			}
 			if !c.filtered && np == nil {
-				t.Error("got nil; want a now playing item")
+				t.Error("got nil, want a now playing item")
 			}
 		})
 	}
@@ -277,7 +277,7 @@ func TestStateLineEpisodeNumberFallbacks(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			if got := stateLine(c.it); got != c.want {
-				t.Errorf("stateLine = %q; want %q", got, c.want)
+				t.Errorf("stateLine = %q, want %q", got, c.want)
 			}
 		})
 	}
@@ -315,7 +315,7 @@ func TestArtworkURLViaPaddingEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := "http://pad.example/art/series?tag=poster-tag"; np.ImageURL != want {
-		t.Errorf("image URL = %q; want %q", np.ImageURL, want)
+		t.Errorf("image URL = %q, want %q", np.ImageURL, want)
 	}
 }
 
@@ -340,7 +340,7 @@ func previewServer(t *testing.T, lookups *int, imageLookups *int) *httptest.Serv
 		if strings.HasPrefix(r.URL.Path, "/Items/"+previewSeriesID+"/Images/") {
 			*imageLookups++
 			if got := r.URL.Query().Get("maxWidth"); got != "240" {
-				t.Errorf("maxWidth = %q; want 240", got)
+				t.Errorf("maxWidth = %q, want 240", got)
 			}
 			w.Header().Set("Content-Type", "image/png")
 			w.Write([]byte("fake-png-bytes"))
@@ -367,13 +367,13 @@ func TestPreviewImageFollowsPreferenceOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ctype != "image/png" || string(data) != "fake-png-bytes" {
-		t.Errorf("got ctype=%q data=%q; want image/png fake-png-bytes", ctype, data)
+		t.Errorf("got ctype=%q data=%q, want image/png fake-png-bytes", ctype, data)
 	}
 	if got := lookups; got != 1 {
-		t.Errorf("image listings = %d; want 1", got)
+		t.Errorf("image listings = %d, want 1", got)
 	}
 	if got := imageLookups; got != 1 {
-		t.Errorf("image downloads = %d; want 1", got)
+		t.Errorf("image downloads = %d, want 1", got)
 	}
 }
 
@@ -392,9 +392,9 @@ func TestPreviewImageCachesToDisk(t *testing.T) {
 	if _, _, err := source.PreviewImage(t.Context(), "banner"); err != nil {
 		t.Fatal(err)
 	}
-	// both calls should hit the network exactly once; the second is disk-cached
+	// both calls should hit the network exactly once. the second is disk-cached
 	if lookups != 1 || imageLookups != 1 {
-		t.Errorf("listings=%d downloads=%d; want 1 and 1", lookups, imageLookups)
+		t.Errorf("listings=%d downloads=%d, want 1 and 1", lookups, imageLookups)
 	}
 	if _, err := os.Stat(source.previewPath("banner", ".img")); err != nil {
 		t.Errorf("preview cache file missing: %v", err)

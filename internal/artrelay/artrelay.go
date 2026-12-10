@@ -1,6 +1,6 @@
 // Package artrelay publishes artwork bytes to a public temp file host so
 // discord's media proxy can fetch them. Lan-only plex servers hand out image
-// urls discord cannot reach and presence then shows a placeholder; uploading
+// urls discord cannot reach and presence then shows a placeholder. uploading
 // the bytes to a throwaway host and handing discord that url works around it.
 // The relay is best-effort: every failure leaves the caller to fall back to
 // its own url.
@@ -34,14 +34,14 @@ const (
 )
 
 // DefaultBase is the upload endpoint of the pomf instance the relay uses.
-// Files come back on a sibling host; the response url is used as-is.
+// Files come back on a sibling host, the response url is used as-is.
 const DefaultBase = "https://pomf.lain.la"
 
 const (
 	cacheTTL = 48 * time.Hour
 	failTTL  = time.Minute
 
-	// litterboxEndpoint is catbox's temporary host api; base overrides can
+	// litterboxEndpoint is catbox's temporary host api. base overrides can
 	// point at a mirror. litterboxRetention is the longest window it offers
 	// and comfortably outlives the url cache.
 	litterboxEndpoint  = "https://litterbox.catbox.moe/resources/internals/api.php"
@@ -68,7 +68,7 @@ type Relay struct {
 	failed map[string]time.Time
 }
 
-// New builds a relay for the given backend ("pomf" or "litterbox"; anything
+// New builds a relay for the given backend ("pomf" or "litterbox", anything
 // else, empty included, falls back to pomf). base overrides the endpoint: the
 // instance root for pomf (the /upload.php path is appended), the full api url
 // for litterbox. Empty bases pick the shipped defaults.
@@ -113,9 +113,9 @@ func (r *Relay) Failed(key string) bool {
 
 // Publish uploads data to the backend and returns its public url, caching it
 // for cacheTTL. The pomf instance dedupes by content hash, so repeated
-// publishes of unchanged artwork hand back the same url; changed bytes get a
+// publishes of unchanged artwork hand back the same url. changed bytes get a
 // fresh one that discord re-registers. litterbox has no dedupe, so unchanged
-// art can come back under a new url; the cache still spares repeat uploads.
+// art can come back under a new url, but the cache still spares repeat uploads.
 func (r *Relay) Publish(ctx context.Context, key string, data []byte, ctype string) (string, error) {
 	if len(data) == 0 {
 		return "", fmt.Errorf("artrelay: empty payload for %q", key)
@@ -195,7 +195,7 @@ func (r *Relay) Publish(ctx context.Context, key string, data []byte, ctype stri
 }
 
 // parseURL pulls the published url out of a backend's response. pomf answers
-// with json; litterbox answers with the bare url as plain text, and reports
+// with json. litterbox answers with the bare url as plain text, and reports
 // errors as 200 with an error sentence, so the shape check is the real gate.
 func (r *Relay) parseURL(raw []byte) (string, error) {
 	if r.backend == BackendLitterbox {
@@ -226,7 +226,7 @@ func (r *Relay) markFailed(key string) {
 	r.mu.Unlock()
 }
 
-// sniffExt picks the extension from the bytes themselves; declared content
+// sniffExt picks the extension from the bytes themselves, declared content
 // types have been wrong often enough that ctype is only the fallback.
 func sniffExt(data []byte, ctype string) string {
 	switch {

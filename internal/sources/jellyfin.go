@@ -25,7 +25,7 @@ import (
 
 type NowPlaying struct {
 	// Source identifies which media server reported the item ("jellyfin" or
-	// "plex"); the presence layer uses it to pick the activity name and logo.
+	// "plex"). the presence layer uses it to pick the activity name and logo.
 	Source    string
 	ItemID    string
 	Title     string // main line (movie/series/track name)
@@ -36,7 +36,7 @@ type NowPlaying struct {
 	Duration  time.Duration
 	Paused    bool
 
-	// structured bits the presence line templates can reference; zero values
+	// structured bits the presence line templates can reference. zero values
 	// mean "not reported" and render as empty strings
 	Artists     string // comma-joined artist names
 	Album       string
@@ -65,7 +65,7 @@ type Source struct {
 }
 
 // artPreferences maps a user-facing artwork preference to the jellyfin image
-// types it tries, in order. The first match wins; the rest are fallbacks.
+// types it tries, in order. The first match wins, the rest are fallbacks.
 var artPreferences = map[string][]string{
 	"poster":   {"Primary", "Banner", "Thumb", "Backdrop"},
 	"banner":   {"Banner", "Primary", "Thumb", "Backdrop"},
@@ -152,10 +152,10 @@ type item struct {
 	RunTimeTicks  int64    `json:"RunTimeTicks"`
 	Artists       []string `json:"Artists"`
 	Album         string   `json:"Album"`
-	// artist ids let us pull the artist photo; jellyfin sends these on audio
+	// artist ids let us pull the artist photo. jellyfin sends these on audio
 	// items as ArtistItems
 	ArtistItems []artistRef `json:"ArtistItems"`
-	// ProductionYear is only set on some items; nil means unknown
+	// ProductionYear is only set on some items, nil means unknown
 	ProductionYear *int `json:"ProductionYear"`
 }
 
@@ -176,7 +176,7 @@ type itemImage struct {
 
 type session struct {
 	ID string `json:"Id"`
-	// jellyfin sends the user as a flat UserName string; older responses
+	// jellyfin sends the user as a flat UserName string. older responses
 	// (and some proxies) only include the User object, so both are accepted
 	UserName string `json:"UserName"`
 	User     struct {
@@ -335,7 +335,7 @@ func (s *Source) CurrentPlayback(ctx context.Context) *NowPlaying {
 // client-side crop does not mangle it.
 func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 	fallback := fmt.Sprintf("%s/Items/%s/Images/Primary?maxWidth=512", s.cfg.JellyfinURL, it.ID)
-	// music can show the artist photo instead of the album cover; many
+	// music can show the artist photo instead of the album cover. many
 	// artists have no photo uploaded though, so verify the image exists and
 	// fall back to the album art when it doesn't
 	if it.Type == "Audio" && s.cfg.ListenArtMode() == "artist" &&
@@ -385,7 +385,7 @@ func (s *Source) resolveArtwork(ctx context.Context, it item) string {
 }
 
 // artistHasImage reports whether the artist item has a primary image. The
-// result is cached per artist; a 404 is cached as "no photo" but transport
+// result is cached per artist. a 404 is cached as "no photo" but transport
 // or server errors are not, so the next poll retries them.
 func (s *Source) artistHasImage(ctx context.Context, artistID string) bool {
 	s.mu.Lock()
@@ -703,7 +703,7 @@ func stateLine(it item) string {
 			return ep
 		}
 	case "Audio":
-		// artist plus album on one line; album dropped when the item
+		// artist plus album on one line. album dropped when the item
 		// doesn't report one so we don't end with a dangling bullet
 		if len(it.Artists) > 0 {
 			if it.Album != "" {

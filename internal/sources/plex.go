@@ -19,7 +19,7 @@ import (
 )
 
 // plexSession is one entry of the plex /status/sessions feed. plex reports
-// movies and episodes as <Video> elements and music as <Track> elements; the
+// movies and episodes as <Video> elements and music as <Track> elements. the
 // title fields mean different things per kind: grandparentTitle is the series
 // (episode) or the artist (track), parentTitle the album (track), parentIndex
 // the season (episode), index the episode or track number. Durations and
@@ -40,7 +40,7 @@ type plexSession struct {
 	ViewOffset  int64  `xml:"viewOffset,attr"`
 	Thumb       string `xml:"thumb,attr"`
 	Year        int    `xml:"year,attr"`
-	// originallyAvailableAt is "YYYY-MM-DD"; only the year is used
+	// originallyAvailableAt is "YYYY-MM-DD", only the year is used
 	OriginallyAvailableAt string `xml:"originallyAvailableAt,attr"`
 	SessionKey            string `xml:"sessionKey,attr"`
 	User                  struct {
@@ -100,7 +100,7 @@ func NewPlex(cfg *config.Config, log *slog.Logger) *PlexSource {
 }
 
 // newArtRelay builds the artwork relay for the configured backend. "off"
-// disables relaying and returns nil; resolveArtwork then keeps handing out the
+// disables relaying and returns nil, so resolveArtwork keeps handing out the
 // lan url. The relay is built once here, so backend changes apply on restart.
 func newArtRelay(mode string, log *slog.Logger) *artrelay.Relay {
 	if mode == "off" {
@@ -247,7 +247,7 @@ func (s *PlexSource) CurrentPlayback() *NowPlaying {
 // plex image urls need the auth token, so when PublicArtURL is set the image
 // goes through our own /art/plex endpoint (which fetches it with the token and
 // pads it square). Otherwise the token rides along in the query string, which
-// only works when plex is reachable from discord; a lan-only server gets its
+// only works when plex is reachable from discord. a lan-only server gets its
 // artwork bytes relayed to a public temp host instead, falling back to the lan
 // url whenever the relay cannot help. Episodes show the series poster,
 // everything else its own.
@@ -291,7 +291,7 @@ func (s *PlexSource) resolveArtwork(ctx context.Context, sess plexSession) strin
 
 // isLanHost reports whether the configured plex server is only reachable from
 // the local network, i.e. discord cannot fetch its images directly. plex.direct
-// urls embed the address in their first label; other hosts are resolved once
+// urls embed the address in their first label. other hosts are resolved once
 // and the verdict memoized per url, since config only changes on restart.
 func (s *PlexSource) isLanHost(ctx context.Context) bool {
 	s.mu.Lock()

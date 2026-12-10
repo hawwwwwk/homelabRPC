@@ -71,7 +71,7 @@ func main() {
 
 	webSrv := web.New(cfg, oauth, gw, jelly, plex, prefs, log)
 
-	// the plex sign-in flow needs a stable client identifier; if it can't be
+	// the plex sign-in flow needs a stable client identifier. if it can't be
 	// loaded the rest of the app still runs, just without plex sign in
 	if clientID, err := plexauth.LoadOrCreateClientID(cfg.DataDir); err != nil {
 		log.Warn("plex sign in disabled, could not load client id", "error", err)
@@ -85,7 +85,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	// saving general config cancels the context, which shuts the server down
-	// and exits; the container's restart policy brings it back with the new
+	// and exits. the container's restart policy brings it back with the new
 	// settings.json overrides applied
 	webSrv.OnRestart(stop)
 	go func() {
@@ -109,7 +109,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 	defer ticker.Stop()
 	var imageURL, imageAsset string
 	var retryImageAt time.Time
-	// the badges are small-image overlays; like cover art they go through
+	// the badges are small-image overlays. like cover art they go through
 	// the media proxy, raw urls don't resolve
 	badges := []badgeAsset{
 		{url: cfg.PauseIconURL},
@@ -122,7 +122,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			// both sources are polled every tick; a failing one is skipped
+			// both sources are polled every tick. a failing one is skipped
 			// for this tick instead of clearing the presence
 			var jnp, pnp *sources.NowPlaying
 			if cfg.JellyfinURL != "" && cfg.JellyfinAPIKey != "" {
@@ -170,7 +170,7 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 }
 
 // badgeAsset caches one resolved small-image badge. The urls come from config
-// and only change on restart, so one lookup per url is enough; failures retry
+// and only change on restart, so one lookup per url is enough. failures retry
 // after a minute.
 type badgeAsset struct {
 	url   string

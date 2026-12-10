@@ -25,7 +25,7 @@ const (
 )
 
 // Client talks to the plex.tv api. the clientID must be stable across runs so
-// plex sees the same device; generate or load one and keep it.
+// plex sees the same device. generate or load one and keep it.
 type Client struct {
 	baseURL  string
 	clientID string
@@ -60,7 +60,7 @@ type Pin struct {
 	Code      string `json:"code"`
 	AuthToken string `json:"authToken,omitempty"`
 	Expired   bool   `json:"expired,omitempty"`
-	// Link is the url the user opens to authorize; not part of the api payload.
+	// Link is the url the user opens to authorize, not part of the api payload.
 	Link string `json:"-"`
 }
 

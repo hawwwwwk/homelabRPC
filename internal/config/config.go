@@ -51,7 +51,7 @@ const (
 	// where artwork from lan-only media servers is uploaded so discord can
 	// fetch it: "pomf", "litterbox" or "off"
 	DefaultArtRelay = "pomf"
-	// the web ui shows these as the default template text; saving them
+	// the web ui shows these as the default template text. saving them
 	// unchanged maps back to an empty template so media without the
 	// placeholders (e.g. movies) keep their empty default lines
 	DefaultWatchDetailsFormat  = "{title}"

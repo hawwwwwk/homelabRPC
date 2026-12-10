@@ -35,7 +35,7 @@ type GeneralSettings struct {
 	PlexToken             string `json:"plex_token,omitempty"`
 	PlexUsername          string `json:"plex_username,omitempty"`
 	PollIntervalSeconds   int    `json:"poll_interval_seconds,omitempty"`
-	// pointers so an explicit false survives the json round-trip; nil means
+	// pointers so an explicit false survives the json round-trip. nil means
 	// "not set", which keeps the shipped default (on)
 	ShowProgress *bool `json:"show_progress,omitempty"`
 	ShowPaused   *bool `json:"show_paused,omitempty"`

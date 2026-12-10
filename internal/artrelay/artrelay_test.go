@@ -28,7 +28,7 @@ func pomfServer(t *testing.T, wantBody string) (*httptest.Server, *int) {
 		}
 		_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || params["boundary"] == "" {
-			t.Errorf("content type = %q; want multipart with boundary", r.Header.Get("Content-Type"))
+			t.Errorf("content type = %q, want multipart with boundary", r.Header.Get("Content-Type"))
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
@@ -40,14 +40,14 @@ func pomfServer(t *testing.T, wantBody string) (*httptest.Server, *int) {
 			return
 		}
 		if part.FormName() != "files[]" {
-			t.Errorf("form name = %q; want files[]", part.FormName())
+			t.Errorf("form name = %q, want files[]", part.FormName())
 		}
 		if !strings.HasPrefix(part.FileName(), "cover-") {
-			t.Errorf("file name = %q; want a cover- name", part.FileName())
+			t.Errorf("file name = %q, want a cover- name", part.FileName())
 		}
 		body, _ := io.ReadAll(part)
 		if wantBody != "" && string(body) != wantBody {
-			t.Errorf("body = %q; want %q", body, wantBody)
+			t.Errorf("body = %q, want %q", body, wantBody)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"success":true,"files":[{"url":"` + fakePomfURL + `"}]}`))
@@ -66,27 +66,27 @@ func TestRelayPublishAndCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	if url != fakePomfURL {
-		t.Errorf("url = %q; want %q", url, fakePomfURL)
+		t.Errorf("url = %q, want %q", url, fakePomfURL)
 	}
 	if *uploads != 1 {
-		t.Errorf("uploads = %d; want 1", *uploads)
+		t.Errorf("uploads = %d, want 1", *uploads)
 	}
 
 	cached, ok := r.Cached(key)
 	if !ok || cached != fakePomfURL {
-		t.Errorf("Cached = %q (ok %t); want %q", cached, ok, fakePomfURL)
+		t.Errorf("Cached = %q (ok %t), want %q", cached, ok, fakePomfURL)
 	}
 	if _, ok := r.Cached("/other"); ok {
 		t.Error("Cached hit for an unknown key")
 	}
 
-	// a publish after the cache expires hits the instance again; the real one
+	// a publish after the cache expires hits the instance again. the real one
 	// dedupes by content hash and hands back the same url for unchanged art
 	if u2, err := r.Publish(context.Background(), key, []byte("fake-image-bytes"), "image/jpeg"); err != nil || u2 != fakePomfURL {
-		t.Errorf("re-publish = %q (err %v); want %q", u2, err, fakePomfURL)
+		t.Errorf("re-publish = %q (err %v), want %q", u2, err, fakePomfURL)
 	}
 	if *uploads != 2 {
-		t.Errorf("uploads = %d; want 2", *uploads)
+		t.Errorf("uploads = %d, want 2", *uploads)
 	}
 }
 
@@ -101,7 +101,7 @@ func TestRelayFailureBackoff(t *testing.T) {
 		t.Fatal("expected an error from a failing host")
 	}
 	if !r.Failed("k") {
-		t.Error("Failed = false after an error; want true")
+		t.Error("Failed = false after an error, want true")
 	}
 	if _, ok := r.Cached("k"); ok {
 		t.Error("Cached hit after a failed publish")
@@ -123,7 +123,7 @@ func TestRelayBadResponse(t *testing.T) {
 		t.Error("expected an error for an unsuccessful response")
 	}
 	if !r.Failed("k") {
-		t.Error("Failed = false after a bad response; want true")
+		t.Error("Failed = false after a bad response, want true")
 	}
 }
 
@@ -143,7 +143,7 @@ func litterboxServer(t *testing.T, wantBody string) (*httptest.Server, *int) {
 		}
 		_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || params["boundary"] == "" {
-			t.Errorf("content type = %q; want multipart with boundary", r.Header.Get("Content-Type"))
+			t.Errorf("content type = %q, want multipart with boundary", r.Header.Get("Content-Type"))
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
@@ -164,18 +164,18 @@ func litterboxServer(t *testing.T, wantBody string) (*httptest.Server, *int) {
 			}
 		}
 		if fields["reqtype"] != "fileupload" {
-			t.Errorf("reqtype = %q; want fileupload", fields["reqtype"])
+			t.Errorf("reqtype = %q, want fileupload", fields["reqtype"])
 		}
 		if fields["time"] != "72h" {
-			t.Errorf("time = %q; want 72h", fields["time"])
+			t.Errorf("time = %q, want 72h", fields["time"])
 		}
 		if fileName == "" {
 			t.Error("no file part in the upload")
 		} else if !strings.HasPrefix(fileName, "cover-") {
-			t.Errorf("file name = %q; want a cover- name", fileName)
+			t.Errorf("file name = %q, want a cover- name", fileName)
 		}
 		if wantBody != "" && body != wantBody {
-			t.Errorf("body = %q; want %q", body, wantBody)
+			t.Errorf("body = %q, want %q", body, wantBody)
 		}
 		w.Write([]byte(fakeLitterboxURL))
 	}))
@@ -193,14 +193,14 @@ func TestRelayLitterboxPublishAndCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	if url != fakeLitterboxURL {
-		t.Errorf("url = %q; want %q", url, fakeLitterboxURL)
+		t.Errorf("url = %q, want %q", url, fakeLitterboxURL)
 	}
 	if *uploads != 1 {
-		t.Errorf("uploads = %d; want 1", *uploads)
+		t.Errorf("uploads = %d, want 1", *uploads)
 	}
 	cached, ok := r.Cached(key)
 	if !ok || cached != fakeLitterboxURL {
-		t.Errorf("Cached = %q (ok %t); want %q", cached, ok, fakeLitterboxURL)
+		t.Errorf("Cached = %q (ok %t), want %q", cached, ok, fakeLitterboxURL)
 	}
 }
 
@@ -217,7 +217,7 @@ func TestRelayLitterboxErrorResponse(t *testing.T) {
 		t.Error("expected an error for a non-url response")
 	}
 	if !r.Failed("k") {
-		t.Error("Failed = false after a bad response; want true")
+		t.Error("Failed = false after a bad response, want true")
 	}
 	if _, ok := r.Cached("k"); ok {
 		t.Error("Cached hit after a failed publish")
@@ -249,7 +249,7 @@ func TestSniffExt(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := sniffExt(c.data, c.ctype); got != c.want {
-			t.Errorf("sniffExt(%q..., %q) = %q; want %q", c.data[:min(4, len(c.data))], c.ctype, got, c.want)
+			t.Errorf("sniffExt(%q..., %q) = %q, want %q", c.data[:min(4, len(c.data))], c.ctype, got, c.want)
 		}
 	}
 }
@@ -266,7 +266,7 @@ func TestExtFor(t *testing.T) {
 	}
 	for ctype, want := range cases {
 		if got := extFor(ctype); got != want {
-			t.Errorf("extFor(%q) = %q; want %q", ctype, got, want)
+			t.Errorf("extFor(%q) = %q, want %q", ctype, got, want)
 		}
 	}
 }

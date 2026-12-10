@@ -212,7 +212,7 @@ func (s *Server) handlePlexSigninSelect(w http.ResponseWriter, r *http.Request) 
 	uri := s.pickServerURI(r.Context(), *chosen, token)
 	if uri == "" {
 		s.log.Warn("no reachable plex connection", "server", chosen.Name)
-		http.Error(w, "couldn't reach that server from here; every address plex listed failed", http.StatusBadGateway)
+		http.Error(w, "couldn't reach that server from here, every address plex listed failed", http.StatusBadGateway)
 		return
 	}
 
@@ -264,7 +264,7 @@ func probePlexURI(ctx context.Context, uri, token string) error {
 // pickServerURI probes the resource's connections in order and returns the
 // first uri that answers, or "" when none do. plex's local flag can name a
 // subnet that only exists on the server's own machine, so selection verifies
-// reachability instead of trusting it; whichever address works, lan or relay,
+// reachability instead of trusting it. whichever address works, lan or relay,
 // is the one worth saving.
 func (s *Server) pickServerURI(ctx context.Context, r plexauth.Resource, token string) string {
 	for _, uri := range r.ConnectionURIs() {

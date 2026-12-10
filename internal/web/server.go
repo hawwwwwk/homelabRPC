@@ -66,7 +66,7 @@ func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *s
 }
 
 // SetPlexAuth injects the plex.tv client used by the sign-in endpoints. It is
-// called from main once the stable client identifier has been loaded; leaving
+// called from main once the stable client identifier has been loaded. leaving
 // it unset makes the sign-in endpoints report that plex auth is unavailable.
 func (s *Server) SetPlexAuth(c plexAuthClient) { s.plexAuth = c }
 
@@ -258,7 +258,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 // preference, the per-source activity names, and the presence toggles. These
 // don't need a restart, so they're merged into settings.json and applied to
 // the running config in place. Blank/omitted name fields keep their current
-// value; toggles are only touched when included in the request.
+// value. toggles are only touched when included in the request.
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ArtPreference         string  `json:"artPreference"`
@@ -292,7 +292,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		merged.ArtPreference = req.ArtPreference
 	}
-	// stage each name override into the stored settings (blank = keep); the
+	// stage each name override into the stored settings (blank = keep). the
 	// running config is only updated after the save succeeds, so a failed
 	// write never leaves cfg ahead of settings.json
 	staged := []struct {
@@ -405,7 +405,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		s.cfg.SetBadgeMode(*req.BadgeMode)
 	}
 	if req.ArtPreference != "" {
-		// validated above so this cannot fail; applied only after the write
+		// validated above so this cannot fail. applied only after the write
 		// succeeded to keep settings.json and the runtime in sync
 		if err := s.jelly.SetArtPreference(req.ArtPreference); err != nil {
 			s.log.Warn("art preference saved but not applied", "error", err)
@@ -572,7 +572,7 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		merged.General.PollIntervalSeconds = *req.PollIntervalSeconds
 	}
 	// the art relay is a select in the ui, so an included field always carries
-	// a valid backend; pointer semantics keep an omitted one untouched
+	// a valid backend. pointer semantics keep an omitted one untouched
 	if req.ArtRelay != nil {
 		merged.General.ArtRelay = req.ArtRelay
 	}
@@ -668,7 +668,7 @@ func (s *Server) handleArt(w http.ResponseWriter, r *http.Request) {
 
 // handlePlexArt serves plex artwork padded onto a square transparent canvas.
 // The image is fetched from the plex server with the auth token, so this
-// endpoint is what keeps the token away from discord; public by design, same
+// endpoint is what keeps the token away from discord. public by design, same
 // as handleArt.
 func (s *Server) handlePlexArt(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("ratingKey")
