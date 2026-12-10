@@ -223,6 +223,28 @@ func TestBestURIPrefersLocalThenDirectThenRelay(t *testing.T) {
 	}
 }
 
+func TestConnectionURIsOrdersAndDedupes(t *testing.T) {
+	r := Resource{Connections: []Connection{
+		// relay first in the wire order, but relays go last in probe order
+		{URI: "https://relay:32400", Relay: true},
+		{URI: "http://direct:32400"},
+		// duplicate uri and an empty one, both must collapse out
+		{URI: "http://direct:32400"},
+		{URI: ""},
+		{URI: "http://local:32400", Local: true},
+	}}
+	want := []string{"http://local:32400", "http://direct:32400", "https://relay:32400"}
+	got := r.ConnectionURIs()
+	if len(got) != len(want) {
+		t.Fatalf("uris = %q; want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("uris[%d] = %q; want %q (full: %q)", i, got[i], want[i], got)
+		}
+	}
+}
+
 func TestLoadOrCreateClientIDStable(t *testing.T) {
 	dir := t.TempDir()
 	first, err := LoadOrCreateClientID(dir)

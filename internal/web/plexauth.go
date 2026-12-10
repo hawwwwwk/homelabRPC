@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -207,12 +208,13 @@ func (s *Server) handlePlexSigninSelect(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "sign in first, then pick a server", http.StatusBadRequest)
 		return
 	}
-	uri := chosen.BestURI()
+	token := chosen.Token(accountToken)
+	uri := s.pickServerURI(r.Context(), *chosen, token)
 	if uri == "" {
-		http.Error(w, "that server has no reachable address", http.StatusBadRequest)
+		s.log.Warn("no reachable plex connection", "server", chosen.Name)
+		http.Error(w, "couldn't reach that server from here; every address plex listed failed", http.StatusBadGateway)
 		return
 	}
-	token := chosen.Token(accountToken)
 
 	s.saveMu.Lock()
 	merged := s.settings.Get()
@@ -232,6 +234,48 @@ func (s *Server) handlePlexSigninSelect(w http.ResponseWriter, r *http.Request) 
 		s.log.Info("plex server selected, restarting", "url", savedURL)
 		go s.restart()
 	}
+}
+
+// plexProbeTimeout is how long one connection probe gets before it counts as
+// unreachable.
+const plexProbeTimeout = 3 * time.Second
+
+// probePlexURI checks that a connection uri answers with the token, from this
+// container's vantage point. it hits the same endpoint the poller uses, so a
+// uri that passes here is one the rpc can actually poll.
+func probePlexURI(ctx context.Context, uri, token string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(uri, "/")+"/status/sessions", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Plex-Token", token)
+	resp, err := (&http.Client{Timeout: plexProbeTimeout}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s", resp.Status)
+	}
+	return nil
+}
+
+// pickServerURI probes the resource's connections in order and returns the
+// first uri that answers, or "" when none do. plex's local flag can name a
+// subnet that only exists on the server's own machine, so selection verifies
+// reachability instead of trusting it; whichever address works, lan or relay,
+// is the one worth saving.
+func (s *Server) pickServerURI(ctx context.Context, r plexauth.Resource, token string) string {
+	for _, uri := range r.ConnectionURIs() {
+		if err := probePlexURI(ctx, uri, token); err != nil {
+			s.log.Debug("plex connection probe failed", "uri", uri, "error", err)
+			continue
+		}
+		s.log.Info("plex server reachable", "uri", uri)
+		return uri
+	}
+	return ""
 }
 
 // handlePlexSignout clears the stored plex url and token, then restarts.

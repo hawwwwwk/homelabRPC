@@ -165,13 +165,37 @@ func TestPlexSigninStatusPendingThenAuthorized(t *testing.T) {
 	}
 }
 
+// fakePlexServer is a stand-in plex server: /status/sessions answers 200 and
+// remembers the token header it saw, so probes can be asserted on.
+func fakePlexServer(t *testing.T) (*httptest.Server, *string) {
+	t.Helper()
+	var sawToken string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawToken = r.Header.Get("X-Plex-Token")
+		if r.URL.Path != "/status/sessions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(up.Close)
+	return up, &sawToken
+}
+
 func TestPlexSigninSelectWritesSettingsAndRestarts(t *testing.T) {
+	up, sawToken := fakePlexServer(t)
 	fake := &fakePlexAuth{
 		pinID: 7, pinCode: "ABCD-1234", authToken: "acct-tok", authorized: true,
 		resources: []plexauth.Resource{
 			{Name: "Home", ClientIdentifier: "home-1", Owned: true, AccessToken: "srv-tok",
 				Provides: []string{"server"},
-				Connections: []plexauth.Connection{{URI: "http://10.0.0.5:32400/", Local: true}}},
+				// a dead "local" address first: selection must not trust plex's
+				// local flag, it has to find the connection that answers. port 1
+				// on localhost refuses instantly, so this does not stall.
+				Connections: []plexauth.Connection{
+					{URI: "http://127.0.0.1:1/", Local: true},
+					{URI: up.URL + "/", Local: true},
+				}},
 		},
 	}
 	srv, prefs, restarted := newPlexTestServer(t, fake)
@@ -183,20 +207,59 @@ func TestPlexSigninSelectWritesSettingsAndRestarts(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signin/select", strings.NewReader(`{"server":"home-1"}`)))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200", rec.Code)
+		t.Fatalf("status = %d; want 200 (body %q)", rec.Code, rec.Body.String())
 	}
 
 	got := prefs.Get().General
-	if got.PlexURL != "http://10.0.0.5:32400" {
-		t.Errorf("plexUrl = %q; want http://10.0.0.5:32400 (trailing slash trimmed)", got.PlexURL)
+	if got.PlexURL != up.URL {
+		t.Errorf("plexUrl = %q; want the reachable probe url %q (trailing slash trimmed)", got.PlexURL, up.URL)
 	}
 	if got.PlexToken != "srv-tok" {
 		t.Errorf("plexToken = %q; want the server's own accessToken", got.PlexToken)
+	}
+	if *sawToken != "srv-tok" {
+		t.Errorf("probe saw token %q; want srv-tok", *sawToken)
 	}
 	select {
 	case <-restarted:
 	case <-time.After(2 * time.Second):
 		t.Error("restart callback not fired after select")
+	}
+}
+
+func TestPlexSigninSelectFailsWhenNothingReaches(t *testing.T) {
+	fake := &fakePlexAuth{
+		pinID: 7, pinCode: "ABCD-1234", authToken: "acct-tok", authorized: true,
+		resources: []plexauth.Resource{
+			{Name: "Antares", ClientIdentifier: "antares-1", Owned: true, AccessToken: "srv-tok",
+				Provides: []string{"server"},
+				// every address dead: a docker-style bridge that exists only on
+				// the server's own machine, plus a relay that never answers here
+				Connections: []plexauth.Connection{
+					{URI: "http://127.0.0.1:1/", Local: true},
+					{URI: "http://127.0.0.1:2/", Relay: true},
+				}},
+		},
+	}
+	srv, prefs, restarted := newPlexTestServer(t, fake)
+	h := srv.Handler()
+
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/plex/signin", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/plex/signin/status", nil))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/plex/signin/select", strings.NewReader(`{"server":"antares-1"}`)))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d; want 502 when no connection answers", rec.Code)
+	}
+	got := prefs.Get().General
+	if got.PlexURL != "" || got.PlexToken != "" {
+		t.Errorf("plex settings = %q/%q; want nothing saved for an unreachable server", got.PlexURL, got.PlexToken)
+	}
+	select {
+	case <-restarted:
+		t.Error("restart must not fire when selection saved nothing")
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 

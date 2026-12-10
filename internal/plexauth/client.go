@@ -311,6 +311,35 @@ func (r Resource) BestURI() string {
 	}
 }
 
+// ConnectionURIs returns the resource's connection uris in probe order: local
+// direct first, then other direct, then relays, each listed once. plex's local
+// flag is not trustworthy across hosts (two docker networks happily share the
+// same subnet, so a "local" address can name a bridge that only exists on the
+// server's machine), so callers must verify a uri actually answers before
+// trusting it.
+func (r Resource) ConnectionURIs() []string {
+	var local, direct, relay []string
+	seen := make(map[string]bool)
+	add := func(dst *[]string, uri string) {
+		if uri == "" || seen[uri] {
+			return
+		}
+		seen[uri] = true
+		*dst = append(*dst, uri)
+	}
+	for _, conn := range r.Connections {
+		switch {
+		case conn.Relay:
+			add(&relay, conn.URI)
+		case conn.Local:
+			add(&local, conn.URI)
+		default:
+			add(&direct, conn.URI)
+		}
+	}
+	return append(append(local, direct...), relay...)
+}
+
 // Token returns the token to use against this server: its own accessToken when
 // plex handed one out (owned servers), otherwise the account token.
 func (r Resource) Token(accountToken string) string {
