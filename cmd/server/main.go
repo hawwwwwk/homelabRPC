@@ -93,6 +93,14 @@ func main() {
 	}()
 
 	log.Info("homelab rpc starting", "addr", cfg.ListenAddr, "data_dir", cfg.DataDir)
+	// never log the password itself, only whether the login is armed. the
+	// disabled case gets a loud warning: an open dashboard on a reachable
+	// port exposes settings changes and the linked media servers
+	if cfg.DashboardPassword == "" {
+		log.Warn("dashboard auth is disabled: anyone who can reach this port can use the dashboard and change settings. set AUTH_PASSWORD or AUTH_PASSWORD_FILE to require a login")
+	} else {
+		log.Info("dashboard auth enabled")
+	}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Error("server", "error", err)
 		os.Exit(1)

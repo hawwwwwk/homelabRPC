@@ -102,15 +102,51 @@ for Plex, use **plex → connection → sign in with plex** to discover and sele
 | `POLL_INTERVAL_SECONDS` | `5` | seconds between media server checks, minimum `1` |
 | `LISTEN_ADDR` | `:8097` | address and port the web server listens on inside the container |
 | `DATA_DIR` | `/data` | directory for saved settings and Discord tokens. the supplied Compose file mounts a volume at `/data` |
+| `AUTH_PASSWORD` | unset | dashboard login password. unset keeps the dashboard open, see [dashboard auth](#dashboard-auth) |
+| `AUTH_PASSWORD_FILE` | unset | path to a file holding the password, for docker secrets. set this or `AUTH_PASSWORD`, not both |
+
+### dashboard auth
+
+by default the dashboard has no login: anyone who can reach the port can view the status page, change settings and unlink your discord account. if the port is lan-only and that's fine for you, leave it be. the startup log warns loudly when auth is off. otherwise set a password:
+
+```
+AUTH_PASSWORD=some-long-passphrase
+```
+
+with docker secrets this is nicer, because the password then stays out of `docker inspect` and your shell history:
+
+```yaml
+services:
+  homelabrpc:
+    environment:
+      AUTH_PASSWORD_FILE: /run/secrets/dashboard_password
+    secrets:
+      - dashboard_password
+secrets:
+  dashboard_password:
+    file: ./dashboard_password.txt
+```
+
+what turns on with a password:
+
+- a login page at `/login` matching the dashboard. sessions last 7 days and slide forward while you keep using them
+- the session cookie is httponly and samesite lax, and gets the secure flag when the request arrives over https, either directly or through a reverse proxy sending `X-Forwarded-Proto: https`
+- csrf protection on every mutating request, so a foreign page can't drive your session
+- login rate limiting: 5 wrong guesses per ip per 10 minutes
+- the artwork endpoints and the discord oauth callback stay public, because discord has to fetch those unauthenticated
+
+the password only comes from the environment or the secret file, never from settings.json, and it's never logged or echoed back to the browser. changing it means restarting the container.
 
 ## caveats
 
 - tokens in `/data/tokens.json` are sensitive. the volume is local to your server.
+- with dashboard auth disabled (the default) the whole dashboard is open to anyone who can reach the port. set `AUTH_PASSWORD` or `AUTH_PASSWORD_FILE` if that's not what you want.
 
 ## project layout
 
 ```
 cmd/server/        entrypoint, poll loop, media server -> activity mapping
+internal/auth/     dashboard login: sessions, csrf, login rate limiting
 internal/config/   env config
 internal/discord/  oauth + gateway websocket client
 internal/sources/  jellyfin + plex sessions pollers

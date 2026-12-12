@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hawwwwwk/homelabRPC/internal/auth"
 	"github.com/hawwwwwk/homelabRPC/internal/config"
 	"github.com/hawwwwwk/homelabRPC/internal/discord"
 	"github.com/hawwwwwk/homelabRPC/internal/presence"
@@ -25,19 +26,21 @@ import (
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 )
 
-//go:embed index.html assets/7.css
+//go:embed index.html login.html assets/7.css
 var pages embed.FS
 
 type Server struct {
-	cfg      *config.Config
-	oauth    *discord.OAuth
-	gw       *discord.Gateway
-	jelly    *sources.Source
-	plex     *sources.PlexSource
-	settings *settings.Store
-	log      *slog.Logger
-	tmpl     *template.Template
-	saveMu   sync.Mutex // serializes merging, persisting and applying settings
+	cfg       *config.Config
+	oauth     *discord.OAuth
+	gw        *discord.Gateway
+	jelly     *sources.Source
+	plex      *sources.PlexSource
+	settings  *settings.Store
+	log       *slog.Logger
+	indexTmpl *template.Template
+	loginTmpl *template.Template
+	auth      *auth.Manager
+	saveMu    sync.Mutex // serializes merging, persisting and applying settings
 	// Discord PKCE verifiers stay in the server and are consumed on callback.
 	discordLoginMu sync.Mutex
 	discordLogins  map[string]discordLogin
@@ -72,12 +75,18 @@ type discordLogin struct {
 func (s *Server) OnRestart(fn func()) { s.restart = fn }
 
 func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *sources.Source, plex *sources.PlexSource, st *settings.Store, log *slog.Logger) *Server {
-	tmpl, err := template.ParseFS(pages, "index.html")
+	indexTmpl, err := template.ParseFS(pages, "index.html")
+	if err != nil {
+		panic(err)
+	}
+	loginTmpl, err := template.ParseFS(pages, "login.html")
 	if err != nil {
 		panic(err)
 	}
 	return &Server{
-		cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl,
+		cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log,
+		indexTmpl: indexTmpl, loginTmpl: loginTmpl,
+		auth:          auth.New(cfg.DashboardPassword),
 		discordLogins: make(map[string]discordLogin), sign: &plexSignIn{}, startedAt: time.Now(),
 		device: deviceClient(oauth),
 	}
@@ -105,29 +114,59 @@ func (s *Server) SetDeviceAuth(c deviceAuthClient) { s.device = c }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.handleIndex)
+	// the public allowlist, and only these:
+	//   - the login page and its stylesheet, obviously
+	//   - the dashboard logout, which only clears a session cookie
+	//   - the artwork endpoints: discord fetches them unauthenticated when
+	//     rendering the presence card (see handleArt / handlePlexArt)
+	//   - the discord oauth callback: discord redirects the browser back to
+	//     it and no session cookie travels with that request. the flow is
+	//     self-defending through the oauth_state cookie and the pkce
+	//     verifiers kept server-side
+	// everything else, including every /api route and the discord sign-in
+	// endpoints, goes through the session check.
+	mux.HandleFunc("GET /login", s.handleLoginPage)
+	mux.HandleFunc("POST /login", s.handleDashboardLogin)
+	mux.HandleFunc("POST /logout", s.handleDashboardLogout)
 	mux.HandleFunc("GET /assets/7.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, pages, "assets/7.css")
 	})
-	mux.HandleFunc("GET /auth/discord", s.handleLogin)
 	mux.HandleFunc("GET /auth/discord/callback", s.handleCallback)
-	mux.HandleFunc("POST /auth/discord/device", s.handleDeviceStart)
-	mux.HandleFunc("GET /auth/discord/device/status", s.handleDeviceStatus)
-	mux.HandleFunc("POST /auth/discord/device/cancel", s.handleDeviceCancel)
-	mux.HandleFunc("GET /auth/discord/device/qr", s.handleDeviceQR)
-	mux.HandleFunc("POST /auth/logout", s.handleLogout)
-	mux.HandleFunc("GET /api/status", s.handleStatus)
-	mux.HandleFunc("POST /api/settings", s.handleSettings)
-	mux.HandleFunc("GET /api/config", s.handleConfigGet)
-	mux.HandleFunc("POST /api/config", s.handleConfigPost)
-	mux.HandleFunc("GET /api/art-preview/{pref}", s.handleArtPreview)
 	mux.HandleFunc("GET /art/{id}", s.handleArt)
 	mux.HandleFunc("GET /art/plex/{ratingKey}", s.handlePlexArt)
-	mux.HandleFunc("POST /api/plex/signin", s.handlePlexSigninStart)
-	mux.HandleFunc("GET /api/plex/signin/status", s.handlePlexSigninStatus)
-	mux.HandleFunc("POST /api/plex/signin/select", s.handlePlexSigninSelect)
-	mux.HandleFunc("POST /api/plex/signout", s.handlePlexSignout)
+	mux.HandleFunc("GET /{$}", s.auth.Require(s.handleIndex))
+	mux.HandleFunc("GET /auth/discord", s.auth.Require(s.handleLogin))
+	mux.HandleFunc("POST /auth/discord/device", s.auth.Require(s.handleDeviceStart))
+	mux.HandleFunc("GET /auth/discord/device/status", s.auth.Require(s.handleDeviceStatus))
+	mux.HandleFunc("POST /auth/discord/device/cancel", s.auth.Require(s.handleDeviceCancel))
+	mux.HandleFunc("GET /auth/discord/device/qr", s.auth.Require(s.handleDeviceQR))
+	mux.HandleFunc("POST /auth/logout", s.auth.Require(s.handleLogout))
+	mux.HandleFunc("GET /api/status", s.auth.Require(s.handleStatus))
+	mux.HandleFunc("POST /api/settings", s.auth.Require(s.handleSettings))
+	mux.HandleFunc("GET /api/config", s.auth.Require(s.handleConfigGet))
+	mux.HandleFunc("POST /api/config", s.auth.Require(s.handleConfigPost))
+	mux.HandleFunc("GET /api/art-preview/{pref}", s.auth.Require(s.handleArtPreview))
+	mux.HandleFunc("POST /api/plex/signin", s.auth.Require(s.handlePlexSigninStart))
+	mux.HandleFunc("GET /api/plex/signin/status", s.auth.Require(s.handlePlexSigninStatus))
+	mux.HandleFunc("POST /api/plex/signin/select", s.auth.Require(s.handlePlexSigninSelect))
+	mux.HandleFunc("POST /api/plex/signout", s.auth.Require(s.handlePlexSignout))
 	return mux
+}
+
+// indexData wraps viewData for the dashboard html render. the csrf token and
+// the auth flag only exist for the template: viewData itself stays the json
+// payload of /api/status, so the token never leaks into an api response.
+type indexData struct {
+	viewData
+	AuthEnabled bool
+	CSRFToken   string
+}
+
+// loginData is the render context of the login page. Error carries the
+// message shown under the form after a failed or rate-limited attempt; it is
+// html-escaped by the template.
+type loginData struct {
+	Error string
 }
 
 type viewData struct {
@@ -301,9 +340,75 @@ func (s *Server) statusData(ctx context.Context) viewData {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	data := indexData{viewData: s.statusData(r.Context()), AuthEnabled: s.auth.Enabled()}
+	if sess, ok := s.auth.Session(r); ok {
+		data.CSRFToken = sess.CSRF
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := s.tmpl.Execute(w, s.statusData(r.Context())); err != nil {
+	if err := s.indexTmpl.Execute(w, data); err != nil {
 		s.log.Error("template render", "error", err)
+	}
+}
+
+// handleLoginPage renders the dashboard login form. it is only reachable
+// while auth is on: with auth disabled there is nothing to log into, and an
+// already signed-in browser is bounced straight back to the dashboard.
+func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if !s.auth.Enabled() {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	if _, ok := s.auth.Session(r); ok {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	s.renderLogin(w, http.StatusOK, loginData{})
+}
+
+// handleDashboardLogin checks the submitted password. wrong guesses are
+// counted per ip and rate limited; a correct one mints a session and sends
+// the browser to the dashboard. the login form itself carries no csrf token:
+// there is no session to bind one to yet, and logging someone into an
+// attacker-chosen session is not a threat here because every session is
+// created fresh server-side and the cookie is httponly.
+func (s *Server) handleDashboardLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.auth.Enabled() {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
+	if !s.auth.AllowLogin(r) {
+		s.renderLogin(w, http.StatusTooManyRequests, loginData{Error: "too many wrong guesses, wait a minute and try again"})
+		return
+	}
+	// the password field is the only thing this form needs; cap the body so
+	// a giant post cannot turn the login handler into a memory hole
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	if err := r.ParseForm(); err != nil {
+		s.renderLogin(w, http.StatusBadRequest, loginData{Error: "could not read the form"})
+		return
+	}
+	if !s.auth.Login(r.PostFormValue("password")) {
+		s.auth.NoteFailedLogin(r)
+		s.renderLogin(w, http.StatusUnauthorized, loginData{Error: "wrong password"})
+		return
+	}
+	s.auth.ClearLoginAttempts(r)
+	s.auth.NewSession(w, r)
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+// handleDashboardLogout clears the session and its cookie. the discord
+// unlink lives at /auth/logout; this is the dashboard's own sign out.
+func (s *Server) handleDashboardLogout(w http.ResponseWriter, r *http.Request) {
+	s.auth.Logout(w, r)
+	http.Redirect(w, r, "/login", http.StatusFound)
+}
+
+func (s *Server) renderLogin(w http.ResponseWriter, status int, data loginData) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if err := s.loginTmpl.Execute(w, data); err != nil {
+		s.log.Error("login template render", "error", err)
 	}
 }
 

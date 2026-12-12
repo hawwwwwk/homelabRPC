@@ -166,6 +166,9 @@
   }
   .discord-empty { padding: 9px 10px; border-radius: 8px; background: var(--discord-card); }
   .version { font-size: .85em; color: #555; white-space: nowrap; text-align: right; }
+  /* sign out button in the status bar, only rendered when dashboard auth is on */
+  .status-bar .signout { margin: 0; }
+  .status-bar .signout button { padding: .1rem .5rem; font-size: .9em; }
   .error-message { color: #a4262c; }
   .saved-message { color: #28743c; }
   fieldset.jf summary { font-weight: bold; }
@@ -336,6 +339,7 @@
         <span id="link-status">{{if .Linked}}linked as {{.UserName}}{{else}}not linked{{end}}</span>
         {{if .Linked}}
         <form method="post" action="/auth/logout">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <button type="submit">unlink</button>
         </form>
         {{else}}
@@ -777,6 +781,12 @@
   </div>
   <div class="status-bar">
     <p class="status-bar-field version">v{{.Version}}</p>
+    {{if .AuthEnabled}}
+    <form method="post" action="/logout" class="status-bar-field signout">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <button type="submit">sign out</button>
+    </form>
+    {{end}}
   </div>
 </main>
 {{/* please fix cards: each shows while its issue applies, computed here so
@@ -829,6 +839,25 @@
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
+  // dashboard auth: when a session is active every mutating fetch carries
+  // its csrf token, and a 401 (session expired or signed out elsewhere)
+  // sends the browser back to the login page. empty token = auth disabled,
+  // the wrapper is then a plain passthrough.
+  const CSRF_TOKEN = "{{.CSRFToken}}";
+  const rawFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    init = init || {};
+    const method = (init.method || "GET").toUpperCase();
+    if (CSRF_TOKEN && method !== "GET" && method !== "HEAD") {
+      const headers = new Headers(init.headers || {});
+      headers.set("X-CSRF-Token", CSRF_TOKEN);
+      init.headers = headers;
+    }
+    return rawFetch(input, init).then((res) => {
+      if (res.status === 401) window.location.href = "/login";
+      return res;
+    });
+  };
   let lastLinked = {{if .Linked}}true{{else}}false{{end}};
 
   // remember which disclosure sections are open across page reloads

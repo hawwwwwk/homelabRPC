@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -27,7 +29,7 @@ const (
 
 // Version is the shipped client version, shown in the web ui. Bumped only
 // on branch merges or major changes, not every commit.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // Shipped defaults for the general settings. The web UI offers a
 // reset-to-default button for each of these, so they are exported and served
@@ -123,6 +125,12 @@ type Config struct {
 	// it at runtime while the poll loop reads it, same deal as nameMu.
 	prioMu           sync.RWMutex
 	PlaybackPriority []string // category order, highest priority first
+
+	// DashboardPassword, when non-empty, enables the dashboard login. It is
+	// resolved once at Load from AUTH_PASSWORD or AUTH_PASSWORD_FILE and is
+	// deliberately not part of settings.json: the password only ever comes
+	// from the environment or a docker secret.
+	DashboardPassword string
 }
 
 // Formats holds the four presence line templates (empty = default behavior).
@@ -136,6 +144,10 @@ type Formats struct {
 func Load() (*Config, error) {
 	listenAddr := env("LISTEN_ADDR", ":8097")
 	plexURLs := SplitURLList(os.Getenv("PLEX_URL"))
+	dashPass, err := loadDashboardPassword()
+	if err != nil {
+		return nil, err
+	}
 	c := &Config{
 		ListenAddr:            listenAddr,
 		DataDir:               env("DATA_DIR", "/data"),
@@ -169,8 +181,36 @@ func Load() (*Config, error) {
 		ListenArt:             env("LISTEN_ART", DefaultListenArt),
 		ListenHover:           env("LISTEN_HOVER", DefaultListenHover),
 		PlaybackPriority:      DefaultPlaybackPriority(),
+		DashboardPassword:     dashPass,
 	}
 	return c, nil
+}
+
+// loadDashboardPassword resolves the optional dashboard login password. it
+// comes from AUTH_PASSWORD directly or from AUTH_PASSWORD_FILE, the classic
+// docker secret mount. setting both is rejected, and so is a secret file that
+// cannot be read or holds nothing but whitespace. an empty result disables
+// dashboard auth entirely, which Load reports without an error: the warning
+// about the open dashboard is logged at startup instead.
+func loadDashboardPassword() (string, error) {
+	inline := os.Getenv("AUTH_PASSWORD")
+	file := os.Getenv("AUTH_PASSWORD_FILE")
+	if inline != "" && file != "" {
+		return "", errors.New("set only one of AUTH_PASSWORD and AUTH_PASSWORD_FILE, not both")
+	}
+	if file == "" {
+		return inline, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("reading AUTH_PASSWORD_FILE: %w", err)
+	}
+	// secret files usually end in a newline, which is not part of the password
+	pass := strings.TrimSpace(string(data))
+	if pass == "" {
+		return "", errors.New("AUTH_PASSWORD_FILE is empty")
+	}
+	return pass, nil
 }
 
 // SplitURLList splits a comma-separated list of server urls, trims trailing

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>homelabRPC</title>
+<link rel="stylesheet" href="/assets/7.css">
+<style>
+  body {
+    background: #dceaf5;
+    margin: 0;
+    padding: clamp(1rem, 5vw, 3rem) 1rem;
+  }
+  /* same centered-window layout as the dashboard, single column */
+  .page {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    max-width: 840px;
+    margin: 0 auto;
+  }
+  main {
+    flex: 0 1 360px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .title-bar-text {
+    margin: 0;
+    font-size: 1em;
+    font-weight: normal;
+  }
+  .field { display: block; margin: .25rem 0; text-align: right; }
+  .field label { display: block; margin-bottom: .25rem; text-align: left; }
+  .field input { width: 100%; box-sizing: border-box; }
+  .save-row { text-align: center; margin-top: .5rem; }
+  .error-message { color: #a4262c; text-align: center; margin-top: .5rem; }
+  .hint { font-size: .85em; color: #555; text-align: center; margin-top: .75rem; }
+</style>
+</head>
+<body>
+<div class="page">
+<main class="window glass active">
+  <div class="title-bar">
+    <h1 class="title-bar-text">homelabRPC</h1>
+  </div>
+  <div class="window-body has-space">
+    <form method="post" action="/login">
+      <div class="field">
+        <label for="password">password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+      </div>
+      <div class="save-row">
+        <button type="submit">sign in</button>
+      </div>
+      {{if .Error}}<div class="error-message" role="alert">{{.Error}}</div>{{end}}
+    </form>
+    <p class="hint">set AUTH_PASSWORD or AUTH_PASSWORD_FILE to change this password.</p>
+  </div>
+</main>
+</div>
+</body>
+</html>
