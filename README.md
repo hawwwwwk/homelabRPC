@@ -124,3 +124,4 @@ Uses [7.css](https://github.com/khang-nd/7.css) components for the ui. The style
 Dashboard authentication or security documentation
 Optional idle disconnection
 Gateway protocol stability
+Option for extra/custom litterbox endpoint
