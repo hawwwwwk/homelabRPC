@@ -296,8 +296,8 @@
   #prio-list .prio-item:hover { background: #dedede; }
   #prio-list .prio-item.dragging { opacity: .5; }
   #prio-list .prio-item .grip { font-weight: bold; letter-spacing: .15em; color: #666; }
-  /* plex sign in: the pairing code is large monospace so it is easy to read
-     out or type into plex.tv */
+  /* pairing codes (plex pin, discord device code): large monospace so they
+     are easy to read out or type into the other window */
   .plex-code {
     font: 1.4em/1.2 ui-monospace, Consolas, monospace;
     letter-spacing: .12em;
@@ -305,6 +305,9 @@
     margin: .35rem 0;
     user-select: all;
   }
+  /* discord device flow qr: centered, small enough to scan from a laptop.
+     display block is required, margin auto does nothing on an inline img */
+  #device-qr { display: block; margin: .5rem auto; }
   .field select { width: 100%; box-sizing: border-box; }
   /* please fix aside: one block per known issue, text hugs the left */
   aside.fixes .fix-item { text-align: left; }
@@ -336,11 +339,35 @@
           <button type="submit">unlink</button>
         </form>
         {{else}}
-        <form method="get" action="/auth/discord">
-          <button type="submit">connect discord</button>
-        </form>
+        <button id="device-start" type="button">sign in with discord</button>
         {{end}}
       </div>
+      {{if not .Linked}}
+      {{/* device authorization (rfc 8628): user code, qr, activation link and
+           countdown. the server polls discord and owns the session state */}}
+      <div id="device-pending" style="display:none">
+        <div class="plex-code" id="device-code"></div>
+        <img id="device-qr" alt="activation qr code" width="160" height="160" style="display:none">
+        <div class="save-row">
+          <button id="device-open" type="button">open discord</button>
+          <button id="device-cancel" type="button">cancel</button>
+        </div>
+        <div class="hint" id="device-pending-msg" style="text-align:center">waiting for you to approve...</div>
+        <div class="hint" id="device-countdown" style="text-align:center"></div>
+      </div>
+      <div id="device-msg" style="display:none"></div>
+      <details id="perms-note-details">
+        <summary>why does it ask for so many permissions?</summary>
+        <div class="hint">homelabRPC signs in with discord's presence scope (<code>openid sdk.social_layer_presence</code>). it only reads your profile and pushes the rich presence, but that one scope bundles friends list, blocked users and game invites into the same consent screen. discord has no narrower scope for this flow. if that bothers you, self-hosting your own discord app is covered in the <a href="https://github.com/hawwwwwk/homelabRPC">readme</a>, but you'll see the same permissions either way.</div>
+      </details>
+      <details id="device-fallback-details">
+        <summary>trouble signing in?</summary>
+        <div class="hint">the classic browser redirect still works, but it needs this page reachable at the registered redirect uri (localhost). the device flow above only needs outbound internet.</div>
+        <form method="get" action="/auth/discord">
+          <div class="save-row"><button type="submit">use browser redirect</button></div>
+        </form>
+      </details>
+      {{end}}
       <div>
         <span id="gw-dot" class="dot {{.GwState}}" aria-hidden="true"></span>
         <span id="gw-text">{{if eq .GwState "ok"}}gateway connected{{else if eq .GwState "warn"}}gateway starting up...{{else}}gateway offline{{end}}</span>
@@ -674,9 +701,6 @@
                 <div id="plex-signin-msg" style="display:none"></div>
               </div>
               <div id="plex-signin-pending" style="display:none">
-                <div class="save-row">
-                  <button id="plex-signin-open" type="button">open plex.tv</button>
-                </div>
                 <div class="hint" style="text-align:center">a plex tab will open, sign in there and approve this device, this page updates on its own</div>
                 <details id="plex-signin-code-details">
                   <summary>the link did not work?</summary>
@@ -686,7 +710,7 @@
                 <div class="hint" id="plex-signin-pending-msg" style="text-align:center">waiting for you to approve...</div>
               </div>
               <div id="plex-signin-authorized" style="display:none">
-                <div class="hint" id="plex-signin-user"></div>
+                <div class="hint" id="plex-signin-user" style="text-align:center"></div>
                 <div class="field">
                   <label>servers</label>
                   <div id="plex-server-list"></div>
@@ -761,8 +785,11 @@
 {{$fixDiscord := not .Linked}}
 {{$fixServer := and (not .JellyfinURL) (not .PlexConfigured)}}
 {{$fixJFKey := and .JellyfinURL (not .JellyfinConfig)}}
-{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity)}}
-<aside class="fixes" id="fixes-aside" {{if not (or $fixDiscord $fixServer $fixJFKey .JellyfinMultiUser $fixTest)}}hidden{{end}}>
+{{/* the test card is last in line: it only shows once every other card is
+     resolved, otherwise it claims "everything is set up" while another
+     card is still asking for setup */}}
+{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity) (not $fixServer) (not $fixJFKey) (not .JellyfinMultiUser) (not .PlexLANArt)}}
+<aside class="fixes" id="fixes-aside" {{if not (or $fixDiscord $fixServer $fixJFKey .JellyfinMultiUser .PlexLANArt $fixTest)}}hidden{{end}}>
   <div class="window glass active">
     <div class="title-bar">
       <h2 class="title-bar-text">please fix</h2>
@@ -770,9 +797,9 @@
     <div class="window-body has-space">
       <div class="fix-item" id="fix-discord" {{if not $fixDiscord}}hidden{{end}}>
         <p>discord isn't linked yet, the rpc can't post presence until you connect your account.</p>
-        <form method="get" action="/auth/discord">
-          <button type="submit">connect discord</button>
-        </form>
+        <div class="save-row">
+          <button type="button" id="fix-connect-discord">sign in with discord</button>
+        </div>
       </div>
       <div class="fix-item" id="fix-connect-server" {{if not $fixServer}}hidden{{end}}>
         <p>no media server is connected yet. the rpc needs jellyfin or plex to have something to show.</p>
@@ -788,6 +815,10 @@
       <div class="fix-item" id="fix-jf-users" {{if not .JellyfinMultiUser}}hidden{{end}}>
         <p>your jellyfin server has multiple users listed. pin your jellyfin username so only your sessions show up in the rpc.</p>
         <a href="#" id="fix-jf-users-link">open the username setting</a>
+      </div>
+      <div class="fix-item" id="fix-plex-lan-art" {{if not .PlexLANArt}}hidden{{end}}>
+        <p>plex is only reachable over your local network, so discord can't load its artwork. turn on the litterbox art relay to upload it to a public temp host instead.</p>
+        <a href="#" id="fix-plex-lan-art-link">open the art relay setting</a>
       </div>
       <div class="fix-item" id="fix-test-presence" {{if not $fixTest}}hidden{{end}}>
         <p>everything is set up but nothing is playing. start something on your media server and it should appear in the preview shortly.</p>
@@ -922,11 +953,16 @@
     // the whole aside leaves the layout once nothing is left to fix, which
     // lets the main window re-center. these mirror the template conditions
     // above so polls keep the cards in sync
+    const fixServer = d.jellyfinURL === "" && !d.plexConfigured;
+    const fixJFKey = d.jellyfinURL !== "" && !d.jellyfinConfigured;
     $("fix-discord").hidden = d.linked;
-    $("fix-connect-server").hidden = !(d.jellyfinURL === "" && !d.plexConfigured);
-    $("fix-jf-api-key").hidden = !(d.jellyfinURL !== "" && !d.jellyfinConfigured);
-    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity);
+    $("fix-connect-server").hidden = !fixServer;
+    $("fix-jf-api-key").hidden = !fixJFKey;
     $("fix-jf-users").hidden = !d.jellyfinMultiUser;
+    $("fix-plex-lan-art").hidden = !d.plexLANArt;
+    // same ordering as the template: the test card waits for every other
+    // card to resolve so it never contradicts them
+    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity && !fixServer && !fixJFKey && !d.jellyfinMultiUser && !d.plexLANArt);
     $("fixes-aside").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
   }
 
@@ -966,6 +1002,10 @@
   $("fix-jf-api-key-link").addEventListener("click", (e) => {
     e.preventDefault();
     flashFix(jfConnSections, "cfg-jellyfin-api-key");
+  });
+  $("fix-plex-lan-art-link").addEventListener("click", (e) => {
+    e.preventDefault();
+    flashFix(["general-details"], "cfg-art-relay");
   });
   $("fix-connect-jf").addEventListener("click", () => {
     flashFix(jfConnSections, "cfg-jellyfin-url");
@@ -1146,7 +1186,6 @@
     msg: $("plex-signin-msg"),
     pending: $("plex-signin-pending"),
     code: $("plex-signin-code"),
-    open: $("plex-signin-open"),
     pendingMsg: $("plex-signin-pending-msg"),
     authorized: $("plex-signin-authorized"),
     user: $("plex-signin-user"),
@@ -1261,16 +1300,16 @@
     // idle: nothing in flight, leave the current view alone
   }
 
-  plexUI.open.addEventListener("click", () => {
-    if (plexSignInLink) window.open(plexSignInLink, "_blank", "noopener");
-  });
-
   plexUI.start.addEventListener("click", async () => {
     plexUI.start.disabled = true;
     plexUI.msg.style.display = "none";
+    // open the popup synchronously from the click so popup blockers accept it,
+    // then send it to the auth url once the server hands back the code
+    const win = window.open("", "_blank");
     try {
       const r = await fetch("/api/plex/signin", {method: "POST"});
       if (!r.ok) {
+        if (win) win.close();
         showMsg(plexUI.msg, await r.text(), false);
         plexUI.start.disabled = false;
         return;
@@ -1278,9 +1317,11 @@
       const v = await r.json();
       plexUI.code.textContent = v.code;
       plexSetLink(v.link);
+      if (win && v.link) win.location.href = v.link;
       plexShowPending();
       plexPollTimer = setTimeout(plexPollSignIn, 1500);
     } catch (e) {
+      if (win) win.close();
       showMsg(plexUI.msg, "could not start plex sign in", false);
       plexUI.start.disabled = false;
     }
@@ -1341,6 +1382,167 @@
       }
     } catch (e) { /* no pending sign in */ }
   })();
+
+  // discord device sign in (rfc 8628): the page asks the server for a user
+  // code, shows it with a qr and an activation link, then polls until the
+  // account is linked. the server polls discord itself and owns the session,
+  // so this just mirrors it and can resume after a reload.
+  const deviceUI = {
+    start: $("device-start"),
+    msg: $("device-msg"),
+    pending: $("device-pending"),
+    code: $("device-code"),
+    qr: $("device-qr"),
+    open: $("device-open"),
+    cancel: $("device-cancel"),
+    pendingMsg: $("device-pending-msg"),
+    countdown: $("device-countdown"),
+    fix: $("fix-connect-discord"),
+  };
+  let devicePollTimer = null;
+  let deviceTickTimer = null;
+  let devicePollFails = 0;
+  let deviceExpiresAt = 0;
+  let deviceQrFor = "";
+  let deviceLink = "";
+
+  function deviceStopPolling() {
+    if (devicePollTimer) { clearTimeout(devicePollTimer); devicePollTimer = null; }
+    if (deviceTickTimer) { clearInterval(deviceTickTimer); deviceTickTimer = null; }
+  }
+  function deviceTick() {
+    // the countdown ticks locally from the server's expiry stamp so it stays
+    // smooth between the 2s polls
+    if (!deviceExpiresAt) { deviceUI.countdown.textContent = ""; return; }
+    const left = deviceExpiresAt - Date.now();
+    if (left <= 0) { deviceUI.countdown.textContent = ""; return; }
+    const s = Math.ceil(left / 1000);
+    deviceUI.countdown.textContent = "expires in " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+  function deviceShowPending(v) {
+    deviceStopPolling();
+    devicePollFails = 0;
+    deviceUI.pending.style.display = "";
+    deviceUI.start.disabled = true;
+    deviceUI.code.textContent = v.userCode || "";
+    if (v.link) {
+      deviceLink = v.link;
+      // the user code picks the qr: a new session must refresh the image even
+      // when the src string looks the same
+      if (deviceQrFor !== v.userCode) {
+        deviceQrFor = v.userCode;
+        deviceUI.qr.src = "/auth/discord/device/qr?c=" + encodeURIComponent(v.userCode || "");
+        deviceUI.qr.style.display = "";
+      }
+    }
+    deviceExpiresAt = v.expiresAt || 0;
+    deviceUI.pendingMsg.textContent = "waiting for you to approve...";
+    deviceTick();
+    deviceTickTimer = setInterval(deviceTick, 1000);
+    devicePollTimer = setTimeout(devicePoll, 2000);
+  }
+  function deviceEnd(msg) {
+    deviceStopPolling();
+    deviceUI.pending.style.display = "none";
+    deviceUI.start.disabled = false;
+    showMsg(deviceUI.msg, msg, false);
+  }
+
+  async function devicePoll() {
+    let v = null;
+    let errMsg = "";
+    try {
+      const r = await fetch("/auth/discord/device/status", {cache: "no-store"});
+      if (r.ok) {
+        v = await r.json();
+      } else {
+        errMsg = (await r.text()).trim() || "could not check discord sign in";
+      }
+    } catch (e) { /* transient, keep polling */ }
+    if (!v) {
+      devicePollFails++;
+      // after a few failed checks in a row, surface the error instead of
+      // waiting silently forever. keep polling in case it recovers
+      if (devicePollFails >= 3 && errMsg) {
+        deviceUI.pendingMsg.textContent = errMsg;
+      }
+      devicePollTimer = setTimeout(devicePoll, 3000);
+      return;
+    }
+    if (devicePollFails > 0) {
+      devicePollFails = 0;
+      deviceUI.pendingMsg.textContent = "waiting for you to approve...";
+    }
+    if (v.state === "pending") {
+      if (v.expiresAt) deviceExpiresAt = v.expiresAt;
+      devicePollTimer = setTimeout(devicePoll, 2000);
+    } else if (v.state === "authorized") {
+      deviceStopPolling();
+      showMsg(deviceUI.msg, "linked as " + (v.userName || "you") + ", loading...", true);
+      setTimeout(() => location.reload(), 1200);
+    } else if (v.state === "expired") {
+      deviceEnd("that code expired, start a new sign in");
+    } else if (v.state === "denied") {
+      deviceEnd("you denied the sign in request");
+    } else if (v.state === "error") {
+      deviceEnd(v.error || "discord sign in failed");
+    }
+    // idle: nothing in flight, leave the current view alone
+  }
+
+  if (deviceUI.start) {
+    // a failed qr render must not leave a broken image in the panel
+    deviceUI.qr.addEventListener("error", () => { deviceUI.qr.style.display = "none"; });
+    deviceUI.open.addEventListener("click", () => {
+      if (deviceLink) window.open(deviceLink, "_blank", "noopener");
+    });
+    deviceUI.cancel.addEventListener("click", async () => {
+      deviceStopPolling();
+      deviceUI.pending.style.display = "none";
+      deviceUI.start.disabled = false;
+      try { await fetch("/auth/discord/device/cancel", {method: "POST"}); } catch (e) { /* best effort */ }
+    });
+    deviceUI.start.addEventListener("click", async () => {
+      deviceUI.start.disabled = true;
+      deviceUI.msg.style.display = "none";
+      try {
+        const r = await fetch("/auth/discord/device", {method: "POST"});
+        if (!r.ok) {
+          showMsg(deviceUI.msg, (await r.text()).trim() || "could not start discord sign in", false);
+          deviceUI.start.disabled = false;
+          return;
+        }
+        deviceShowPending(await r.json());
+      } catch (e) {
+        showMsg(deviceUI.msg, "could not start discord sign in", false);
+        deviceUI.start.disabled = false;
+      }
+    });
+    if (deviceUI.fix) {
+      // the please-fix card jumps here instead of linking discord itself
+      deviceUI.fix.addEventListener("click", () => {
+        deviceUI.start.scrollIntoView({behavior: "smooth", block: "center"});
+        deviceUI.start.focus({preventScroll: true});
+        deviceUI.start.click();
+      });
+    }
+
+    // resume an in-flight sign in after a reload: the session lives on the
+    // server, so a fresh page can pick the flow back up
+    (async () => {
+      try {
+        const r = await fetch("/auth/discord/device/status", {cache: "no-store"});
+        if (!r.ok) return;
+        const v = await r.json();
+        if (v.state === "pending") {
+          deviceShowPending(v);
+        } else if (v.state === "authorized") {
+          // the tokens already landed, the page just doesn't know yet
+          location.reload();
+        }
+      } catch (e) { /* no pending sign in */ }
+    })();
+  }
 
   // config is loaded once on page open because the name fields live in the
   // source sections (open by default), secrets are never sent by the server

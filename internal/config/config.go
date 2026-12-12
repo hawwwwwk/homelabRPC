@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -9,9 +8,6 @@ import (
 	"time"
 )
 
-// defaultDiscordClientID ships with the container: this is the project's own
-// discord application, so users only need to provide the client secret and
-// link their discord. DISCORD_CLIENT_ID can still override it via env.
 const defaultDiscordClientID = "1579962581974646997"
 
 // defaultPauseIconURL ships with the container: the pause badge shown as the
@@ -31,7 +27,7 @@ const (
 
 // Version is the shipped client version, shown in the web ui. Bumped only
 // on branch merges or major changes, not every commit.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // Shipped defaults for the general settings. The web UI offers a
 // reset-to-default button for each of these, so they are exported and served
@@ -376,24 +372,6 @@ func DefaultRedirectURI(listenAddr string) string {
 		port = "8097"
 	}
 	return "http://localhost:" + port + "/auth/discord/callback"
-}
-
-// Validate checks that the required values are present. It runs after any
-// settings.json overrides have been applied, so env vars are optional as
-// long as the values are configured through the web UI. At least one media
-// server has to be fully configured: either jellyfin (url + api key) or plex
-// (url + token).
-// Validate reports settings that are still missing and clamps the poll
-// interval. nothing it reports is fatal: the web page serves and its
-// "please fix" cards walk the user through whatever is left to set up.
-func (c *Config) Validate() error {
-	if c.DiscordClientSecret == "" {
-		return fmt.Errorf("missing required settings: DISCORD_CLIENT_SECRET")
-	}
-	if c.PollInterval < time.Second {
-		c.PollInterval = time.Second
-	}
-	return nil
 }
 
 func env(key, def string) string {

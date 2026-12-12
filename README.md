@@ -1,121 +1,110 @@
-this will be de-slopped soon i promise :sob:
-
 # homelabRPC
 
-Publishes your jellyfin and plex activity as Discord rich presence on your own
-account. Runs entirely on your server as a docker container, no desktop client
-needed.
+shows your Jellyfin and Plex activity as Discord rich presence on your account. runs entirely on your server as a docker container, no desktop client needed!
 
-Movies and shows show up as **Watching**, music as **Listening**, with cover art,
-episode info, and elapsed time. Both servers can run at once. whichever one is
-actively playing wins the presence.
+movies and shows show up as *Watching*, music as *Listening*, with cover art,episode info, and elapsed time.
 
 ## how it works
 
-- Polls the jellyfin `/sessions` and plex `/status/sessions` apis for what
-  you're watching
-- When both servers report playback at once, the configurable priority order
-  (general settings in the web ui) picks the winner: actively playing beats
-  paused, priority breaks ties between jellyfin watching, jellyfin listening,
-  plex watching and plex listening
-- A small "please fix" panel beside the page flags first-run issues with a
-  jump to the setting that resolves them: linking discord, connecting a media
-  server, adding your jellyfin api key, pinning your username when the server
-  lists several users, and a nudge to play something once everything is set up
-- You log in once through Discord's OAuth (a link button on a tiny web page)
+- Polls the jellyfin `/sessions` and plex `/status/sessions` apis for what you're watching
+- When both servers report playback at once, the configurable priority order breaks the tie.
+- You log in once through Discord's device authorization flow: a user code and qr, no browser redirect needed
 - The app then connects to Discord's gateway as you and pushes a presence update
 - Tokens are stored on a docker volume, so a restart doesn't need a re-login
 
 ## setup
 
-### 1. get the discord client secret
-
-the discord application ships with the container (client id
-`1579962581974646997`), you just need its client secret:
-
-1. go to <https://discord.com/developers/applications> → open the **homelab rpc**
-   application
-2. under **OAuth2 → General**, copy the **Client Secret**
-3. make sure the redirect `http://localhost:8097/auth/discord/callback` is listed
-   (adjust if you expose the web ui differently)
-
-### 2. get your media server credentials
-
-at least one server is required, both can be configured at once:
-
-- **jellyfin**: dashboard → **Advanced** → **API Keys** → add a new key.
-- **plex**: nothing to set up here. once the web ui is up, open
-  **plex → connection** and hit **sign in with plex**: you get a short code to
-  approve at plex.tv, then pick which of your servers to track from the list it
-  discovers (multiple servers can be picked, whatever is playing wins). no
-  token digging through devtools. (`PLEX_URL`/`PLEX_TOKEN` env vars still work
-  as a headless override. the token is the same `X-Plex-Token` value, see the
-  [official guide](https://support.plex.tv/articles/204059436-finding-your-plex-token/).)
-
-### 3. configure and run
+### configure and run
 
 ```bash
 cp .env.example .env
-# fill in DISCORD_CLIENT_SECRET plus JELLYFIN_URL/JELLYFIN_API_KEY
-# (plex is added from the web ui afterwards, no env needed)
 docker compose up -d --build
 ```
 
-then open <http://localhost:8097> and hit **connect discord**.
+open `http://<docker-host-ip>:8097` in your browser to use the dashboard.
 
-> note: media server urls must be reachable *from the container*. if jellyfin or
-> plex runs in another container, use its container name (e.g.
-> `http://jellyfin:8096`, `http://plex:32400`) or `http://host.docker.internal`
-> depending on your setup.
-> cover art also needs to be reachable by Discord's media proxy without server
-> credentials. set `PUBLIC_ART_URL` to the public address of this container and
-> artwork gets proxied through it (padded square, no credentials exposed).
+#### link Discord
+
+open the dashboard and click **sign in with discord**. a user code and a qr code show up. open the link on any device (your phone works great), log in to Discord and approve. the page updates on its own once you're linked.
+
+the container should only need outbound internet access. this is Discord's device authorization flow (RFC 8628), the same one consoles use.
+
+> note: media server urls must be reachable *from the container*.
+> cover art also needs to be reachable by Discord's media proxy without server credentials. if your jellyfin instance is only local to your network, you'll need to use litterbox as an art relay. 
 > playback details still work when artwork is unavailable.
+
+#### BYODA (bring your own discord app, duh) (optional)
+
+in the [Discord Developer Portal](https://discord.com/developers/applications), enable the Social SDK for your app.
+set `DISCORD_CLIENT_ID` in `.env` to your app's Application ID.
+a bot token isn't used for Discord account linking.
+
+the device sign in needs no redirect registration and works with a public client, no secret. the older browser-redirect fallback still needs a callback: add `http://localhost:8097/auth/discord/callback` under **OAuth2 → Redirects**, set `DISCORD_REDIRECT_URI` to it, and open the web ui at that callback's origin. if you keep your app confidential, set its `DISCORD_CLIENT_SECRET` in `.env`.
 
 ## configuration
 
-| env var | required | default | what |
-|---|---|---|---|
-| `DISCORD_CLIENT_SECRET` | yes | none | client secret of the shipped discord app |
-| `JELLYFIN_URL` | yes* | none | jellyfin base url, no trailing slash |
-| `JELLYFIN_API_KEY` | yes* | none | jellyfin api key |
-| `PLEX_URL` | no | (via ui) | plex base url, comma-separated for multiple servers, normally set by the web ui sign-in |
-| `PLEX_TOKEN` | no | (via ui) | plex token, normally set by the web ui sign-in |
-| `DISCORD_CLIENT_ID` | no | `1579962581974646997` | shipped app, override for your own |
-| `DISCORD_REDIRECT_URI` | no | `http://localhost:8097/auth/discord/callback` | must match the app's redirect |
-| `JELLYFIN_USERNAME` | no | (all users) | only track this jellyfin user |
-| `PLEX_USERNAME` | no | (all users) | only track this plex user |
-| `ACTIVITY_NAME` | no | (blank) | global override for every activity name, blank uses the per-source names |
-| `JELLYFIN_WATCHING_NAME` | no | `Jellyfin` | activity name while watching jellyfin video |
-| `JELLYFIN_LISTENING_NAME` | no | `Jellyfin` | activity name while listening to jellyfin audio |
-| `PLEX_WATCHING_NAME` | no | `Plex` | activity name while watching plex video |
-| `PLEX_LISTENING_NAME` | no | `Plexamp` | activity name while listening to plex audio |
-| `PAUSE_ICON_URL` | no | pause icon from this repo | public image url shown as the small image badge while paused |
-| `PLAY_ICON_URL` | no | play icon from this repo | public image url shown as the small image badge while playing in play/pause badge mode |
-| `JELLYFIN_ICON_URL` | no | jellyfin icon from this repo | public image url for the jellyfin logo badge |
-| `PLEX_ICON_URL` | no | plex icon from this repo | public image url for the plex logo badge |
-| `PUBLIC_ART_URL` | no | (blank) | public base url of this server, enables padded square artwork proxied through it |
-| `ART_RELAY` | no | `off` | where artwork from lan-only servers is uploaded for discord to fetch: `litterbox` or `off` |
-| `SHOW_PROGRESS` | no | `1` | include the playback progress bar in the presence |
-| `SHOW_PAUSED` | no | `1` | keep the presence visible while paused, `0` clears it instead |
-| `LISTEN_ART` | no | `album` | listening artwork: `album` cover or `artist` photo (needs artist images in jellyfin) |
-| `LISTEN_HOVER` | no | `off` | cover hover / third line on listening cards: `off`, `title` or `album` (discord uses one field for both) |
-| `POLL_INTERVAL_SECONDS` | no | `5` | how often to check the media servers |
-| `LISTEN_ADDR` | no | `:8097` | web ui listen address |
-| `DATA_DIR` | no | `/data` | where tokens.json lives |
-| `DISCORD_DEBUG` | no | `0` | `1` for verbose gateway logging |
+use the dashboard to connect your media servers and tweak presence. the **general** panel also lets you reorder playback priority. settings saved in the dashboard persist in `settings.json` and take precedence over the corresponding environment variables.
 
-\* required unless plex is configured. at least one media server has to be set
-up before the rpc polls anything: jellyfin via these env vars, or plex via the
-web ui sign-in. running both is fine.
+with Docker Compose, use `.env` for variables already referenced in `docker-compose.yml`. to set any other variable below, add it under the `homelabrpc` service's `environment:` section.
+
+### Discord
+
+the shared homelabRPC app works with the defaults.
+
+| env var | default | what it does |
+|---|---|---|
+| `DISCORD_CLIENT_ID` | `1579962581974646997` | Discord Application ID |
+| `DISCORD_CLIENT_SECRET` | unset | OAuth client secret for a confidential Discord app |
+| `DISCORD_REDIRECT_URI` | `http://localhost:8097/auth/discord/callback` | callback for the browser-redirect fallback only. the default uses the port from `LISTEN_ADDR` |
+| `DISCORD_SCOPES` | `openid sdk.social_layer_presence` | OAuth scopes requested when linking Discord |
+| `DISCORD_DEBUG` | `0` | set to `1` for verbose Discord gateway logging |
+
+### media servers
+
+for Jellyfin, supply the URL and an API key. 
+for Plex, use **plex → connection → sign in with plex** to discover and select your servers, or set the URL and token manually. 
+*media server URLs must be reachable from the container.*
+
+| env var | default | what it does |
+|---|---|---|
+| `JELLYFIN_URL` | unset | Jellyfin base URL |
+| `JELLYFIN_API_KEY` | unset | API key from the Jellyfin dashboard |
+| `JELLYFIN_USERNAME` | unset | only track this Jellyfin user when set |
+| `PLEX_URL` | unset | Plex base URL, or a comma-separated list of server URLs (this gets automatically set when signing in) |
+| `PLEX_TOKEN` | unset | Plex account token for manual setup |
+| `PLEX_USERNAME` | unset | only track this Plex user when set |
+
+### presence and artwork
+
+| env var | default | what it does |
+|---|---|---|
+| `ACTIVITY_NAME` | unset | override all activity names. leave unset to use the per-source names below |
+| `JELLYFIN_WATCHING_NAME` | `Jellyfin` | activity name for Jellyfin video |
+| `JELLYFIN_LISTENING_NAME` | `Jellyfin` | activity name for Jellyfin audio |
+| `PLEX_WATCHING_NAME` | `Plex` | activity name for Plex video |
+| `PLEX_LISTENING_NAME` | `Plexamp` | activity name for Plex audio |
+| `SHOW_PROGRESS` | `1` | include playback timestamps and progress in the presence |
+| `SHOW_PAUSED` | `1` | keep presence visible while paused. set to `0` to clear it |
+| `BADGE_MODE` | `pause` | cover badge: `off`, `logo`, `pause`, or `playpause` |
+| `PAUSE_ICON_URL` | repo pause icon | public URL for the paused badge |
+| `PLAY_ICON_URL` | repo play icon | public URL for the playing badge in `playpause` mode |
+| `JELLYFIN_ICON_URL` | repo Jellyfin icon | public URL for the Jellyfin logo badge |
+| `PLEX_ICON_URL` | repo Plex icon | public URL for the Plex logo badge |
+| `LISTEN_ART` | `album` | Jellyfin audio artwork: `album` cover or `artist` photo when available |
+| `LISTEN_HOVER` | `off` | listening cover hover text, also shown as the third line: `off`, `title`, or `album` |
+| `PUBLIC_ART_URL` | unset | public base URL of homelabRPC for proxied cover art |
+| `ART_RELAY` | `off` | set to `litterbox` to upload artwork from LAN-only Plex servers to a temporary public host |
+
+### server
+
+| env var | default | what it does |
+|---|---|---|
+| `POLL_INTERVAL_SECONDS` | `5` | seconds between media server checks, minimum `1` |
+| `LISTEN_ADDR` | `:8097` | address and port the web server listens on inside the container |
+| `DATA_DIR` | `/data` | directory for saved settings and Discord tokens. the supplied Compose file mounts a volume at `/data` |
 
 ## caveats
 
-- the `sdk.social_layer_presence` scope requires Discord approval via the Social
-  SDK form. the shipped app already has this, but if you override with your own
-  application you'll need to request it.
-- presence is tied to your own account. it replaces your real client's presence
-  while active.
 - tokens in `/data/tokens.json` are sensitive. the volume is local to your server.
 
 ## project layout
@@ -126,8 +115,7 @@ internal/config/   env config
 internal/discord/  oauth + gateway websocket client
 internal/sources/  jellyfin + plex sessions pollers
 internal/tokens/   json token persistence
-internal/web/      7.css status page + oauth callback endpoints
+internal/web/      7.css status page + oauth + device flow endpoints
 ```
 
-Use [7.css](https://github.com/khang-nd/7.css) components for new web UI.
-The stylesheet is bundled with the Go server in `internal/web/assets/7.css`.
+Uses [7.css](https://github.com/khang-nd/7.css) components for the ui. The stylesheet is bundled with the Go server in `internal/web/assets/7.css`.

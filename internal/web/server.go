@@ -4,12 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"embed"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -37,6 +38,10 @@ type Server struct {
 	log      *slog.Logger
 	tmpl     *template.Template
 	saveMu   sync.Mutex // serializes merging, persisting and applying settings
+	// Discord PKCE verifiers stay in the server and are consumed on callback.
+	discordLoginMu sync.Mutex
+	discordLogins  map[string]discordLogin
+
 	// plexAuth drives the plex.tv pin sign-in flow. it is nil until the caller
 	// injects a client (see SetPlexAuth), so the sign-in endpoints report an
 	// error instead of crashing when plex auth was never wired up.
@@ -45,6 +50,10 @@ type Server struct {
 	// token, user and discovered servers resolved once the pin is authorized.
 	// it is single-user state, guarded by its own mutex.
 	sign *plexSignIn
+	// device drives the discord device authorization flow (rfc 8628). it is
+	// nil when the server was built without an oauth client (some tests), in
+	// which case the device endpoints report unavailable.
+	device deviceAuthClient
 	// restart is invoked after saving general config. env-level values can't
 	// be hot-swapped safely, so main cancels the context and docker restarts
 	// the container with the new settings.json overrides applied.
@@ -52,6 +61,11 @@ type Server struct {
 	// startedAt is used to show "starting up" instead of red offline states
 	// while the gateway and jellyfin checks are still coming up.
 	startedAt time.Time
+}
+
+type discordLogin struct {
+	verifier  string
+	expiresAt time.Time
 }
 
 // OnRestart registers a callback fired after general config is saved.
@@ -62,13 +76,32 @@ func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *s
 	if err != nil {
 		panic(err)
 	}
-	return &Server{cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl, sign: &plexSignIn{}, startedAt: time.Now()}
+	return &Server{
+		cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl,
+		discordLogins: make(map[string]discordLogin), sign: &plexSignIn{}, startedAt: time.Now(),
+		device: deviceClient(oauth),
+	}
+}
+
+// deviceClient adapts the concrete oauth client to the deviceAuthClient
+// interface, returning nil (not a typed nil) when oauth itself is nil so the
+// device endpoints can report unavailable instead of panicking.
+func deviceClient(oauth *discord.OAuth) deviceAuthClient {
+	if oauth == nil {
+		return nil
+	}
+	return oauth
 }
 
 // SetPlexAuth injects the plex.tv client used by the sign-in endpoints. It is
 // called from main once the stable client identifier has been loaded. leaving
 // it unset makes the sign-in endpoints report that plex auth is unavailable.
 func (s *Server) SetPlexAuth(c plexAuthClient) { s.plexAuth = c }
+
+// SetDeviceAuth injects the device authorization client used by the discord
+// device endpoints. mainly for tests; main builds it from the oauth client in
+// New.
+func (s *Server) SetDeviceAuth(c deviceAuthClient) { s.device = c }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -78,6 +111,10 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /auth/discord", s.handleLogin)
 	mux.HandleFunc("GET /auth/discord/callback", s.handleCallback)
+	mux.HandleFunc("POST /auth/discord/device", s.handleDeviceStart)
+	mux.HandleFunc("GET /auth/discord/device/status", s.handleDeviceStatus)
+	mux.HandleFunc("POST /auth/discord/device/cancel", s.handleDeviceCancel)
+	mux.HandleFunc("GET /auth/discord/device/qr", s.handleDeviceQR)
 	mux.HandleFunc("POST /auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("POST /api/settings", s.handleSettings)
@@ -105,19 +142,23 @@ type viewData struct {
 	// JellyfinMultiUser feeds the "please fix" aside: the jellyfin server
 	// lists more than one user and no username is pinned yet, so the rpc may
 	// pick up someone else's playback.
-	JellyfinMultiUser bool             `json:"jellyfinMultiUser"`
-	PlexOK            bool             `json:"plexOK"`
-	PlexURL           string           `json:"plexURL"`
-	PlexConfigured    bool             `json:"plexConfigured"`
-	ArtPreference     string           `json:"artPreference"`
-	ActivityName      string           `json:"activityName"`
-	ActivityLine      string           `json:"activityLine"`
-	ActivityImage     string           `json:"activityImage"`
-	Activity          *activityPreview `json:"activity"`
-	Version           string           `json:"version"`
-	GwState           string           `json:"gwState"`
-	JfState           string           `json:"jfState"`
-	PlexState         string           `json:"plexState"`
+	JellyfinMultiUser bool   `json:"jellyfinMultiUser"`
+	PlexOK            bool   `json:"plexOK"`
+	PlexURL           string `json:"plexURL"`
+	PlexConfigured    bool   `json:"plexConfigured"`
+	// PlexLANArt feeds the "please fix" aside: plex is configured, but the
+	// servers are only reachable over lan, the art relay is off and no public
+	// art url is set, so discord cannot load the artwork.
+	PlexLANArt    bool             `json:"plexLANArt"`
+	ArtPreference string           `json:"artPreference"`
+	ActivityName  string           `json:"activityName"`
+	ActivityLine  string           `json:"activityLine"`
+	ActivityImage string           `json:"activityImage"`
+	Activity      *activityPreview `json:"activity"`
+	Version       string           `json:"version"`
+	GwState       string           `json:"gwState"`
+	JfState       string           `json:"jfState"`
+	PlexState     string           `json:"plexState"`
 }
 
 type activityPreview struct {
@@ -182,6 +223,11 @@ func (s *Server) statusData(ctx context.Context) viewData {
 		if names, err := s.jelly.Users(ctx); err == nil && len(names) > 1 {
 			d.JellyfinMultiUser = true
 		}
+	}
+	// the lan art warning only matters once plex is fully configured, the
+	// card would just be noise otherwise. lan verdicts are memoized per url
+	if d.PlexConfigured {
+		d.PlexLANArt = s.plex.LanArtProblem(ctx)
 	}
 	if user, ok := s.oauth.User(); ok {
 		d.Linked = true
@@ -580,7 +626,6 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	assign(&merged.General.DiscordRedirectURI, req.DiscordRedirectURI)
 	assign(&merged.General.DiscordScopes, req.DiscordScopes)
-	assign(&merged.General.JellyfinURL, req.JellyfinURL)
 	assign(&merged.General.JellyfinAPIKey, req.JellyfinAPIKey)
 	// the plex url field carries a comma-separated server list. blank keeps the
 	// stored value like every other assign field
@@ -594,11 +639,15 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	assign(&merged.General.PlexToken, req.PlexToken)
-	// the global activity name and the username filters are fields where blank
-	// is a valid value (no override / no user filter), so an included field
-	// sets them as-is instead of treating blank as "keep"
+	// the global activity name, the jellyfin url and the username filters are
+	// fields where blank is a valid value (no override / no server / no user
+	// filter), so an included field sets them as-is instead of treating blank
+	// as "keep"
 	if req.ActivityName != nil {
 		merged.General.ActivityName = *req.ActivityName
+	}
+	if req.JellyfinURL != nil {
+		merged.General.JellyfinURL = *req.JellyfinURL
 	}
 	if req.JellyfinUsername != nil {
 		merged.General.JellyfinUsername = *req.JellyfinUsername
@@ -628,35 +677,53 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		http.Error(w, "server error", http.StatusInternalServerError)
+	state := rand.Text()
+	var random [32]byte
+	rand.Read(random[:])
+	verifier := base64.RawURLEncoding.EncodeToString(random[:])
+	now := time.Now()
+	expiresAt := now.Add(10 * time.Minute)
+
+	s.discordLoginMu.Lock()
+	maps.DeleteFunc(s.discordLogins, func(_ string, login discordLogin) bool {
+		return !now.Before(login.expiresAt)
+	})
+	const maxPendingDiscordLogins = 128
+	if len(s.discordLogins) >= maxPendingDiscordLogins {
+		s.discordLoginMu.Unlock()
+		http.Error(w, "too many pending Discord logins, try again later", http.StatusTooManyRequests)
 		return
 	}
-	state := hex.EncodeToString(b)
+	s.discordLogins[state] = discordLogin{verifier: verifier, expiresAt: expiresAt}
+	s.discordLoginMu.Unlock()
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     "oauth_state",
 		Value:    state,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Path:     "/",
-		Expires:  time.Now().Add(10 * time.Minute),
+		Expires:  expiresAt,
 	})
-	http.Redirect(w, r, s.oauth.AuthorizeURL(state), http.StatusFound)
+	http.Redirect(w, r, s.oauth.AuthorizeURL(state, verifier), http.StatusFound)
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	cookie, err := r.Cookie("oauth_state")
-	if err != nil || cookie.Value == "" || cookie.Value != state {
-		have := "<none>"
-		if err == nil {
-			have = cookie.Value
-		}
-		s.log.Warn("oauth state mismatch", "got", state, "cookie", have)
+	if err != nil || state == "" || cookie.Value != state {
 		http.Error(w, "bad or missing state, try linking again", http.StatusBadRequest)
 		return
 	}
+	s.discordLoginMu.Lock()
+	login, ok := s.discordLogins[state]
+	delete(s.discordLogins, state)
+	s.discordLoginMu.Unlock()
+	if !ok || !time.Now().Before(login.expiresAt) {
+		http.Error(w, "bad or missing state, try linking again", http.StatusBadRequest)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "oauth_state", Value: "", Path: "/", MaxAge: -1})
 	if e := r.URL.Query().Get("error"); e != "" {
 		desc := r.URL.Query().Get("error_description")
 		http.Error(w, "discord returned an error: "+e+" "+desc, http.StatusBadRequest)
@@ -667,14 +734,13 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing code", http.StatusBadRequest)
 		return
 	}
-	if err := s.oauth.HandleCallback(r.Context(), code); err != nil {
+	if err := s.oauth.HandleCallback(r.Context(), code, login.verifier); err != nil {
 		s.log.Error("oauth callback failed", "error", err)
 		http.Error(w, "discord login failed: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	// token is on disk now, tell the gateway loop to stop idling
 	s.gw.Wake()
-	http.SetCookie(w, &http.Cookie{Name: "oauth_state", Value: "", Path: "/", MaxAge: -1})
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

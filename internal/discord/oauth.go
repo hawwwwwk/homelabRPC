@@ -3,6 +3,8 @@ package discord
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,6 +33,10 @@ type OAuth struct {
 
 	mu          sync.Mutex
 	lastRefresh time.Time
+
+	// device is the in-flight device authorization session (RFC 8628), if
+	// any. guarded by its own mutex inside deviceSession.
+	device deviceSession
 }
 
 func NewOAuth(cfg *config.Config, store *tokens.Store, log *slog.Logger) *OAuth {
@@ -42,7 +48,8 @@ func NewOAuth(cfg *config.Config, store *tokens.Store, log *slog.Logger) *OAuth 
 	}
 }
 
-func (o *OAuth) AuthorizeURL(state string) string {
+func (o *OAuth) AuthorizeURL(state, verifier string) string {
+	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{}
 	q.Set("client_id", o.cfg.DiscordClientID)
 	q.Set("redirect_uri", o.cfg.DiscordRedirectURI)
@@ -50,6 +57,8 @@ func (o *OAuth) AuthorizeURL(state string) string {
 	q.Set("scope", o.cfg.DiscordScopes)
 	q.Set("state", state)
 	q.Set("prompt", "consent")
+	q.Set("code_challenge", base64.RawURLEncoding.EncodeToString(challenge[:]))
+	q.Set("code_challenge_method", "S256")
 	return authorizeURL + "?" + q.Encode()
 }
 
@@ -72,13 +81,12 @@ type tokenResponse struct {
 }
 
 // HandleCallback exchanges an authorization code and persists the tokens.
-func (o *OAuth) HandleCallback(ctx context.Context, code string) error {
+func (o *OAuth) HandleCallback(ctx context.Context, code, verifier string) error {
 	form := url.Values{}
-	form.Set("client_id", o.cfg.DiscordClientID)
-	form.Set("client_secret", o.cfg.DiscordClientSecret)
 	form.Set("grant_type", "authorization_code")
 	form.Set("code", code)
 	form.Set("redirect_uri", o.cfg.DiscordRedirectURI)
+	form.Set("code_verifier", verifier)
 
 	tr, err := o.postForm(ctx, form)
 	if err != nil {
@@ -109,8 +117,6 @@ func (o *OAuth) Token(ctx context.Context) (*tokens.StoredToken, error) {
 		return t, nil
 	}
 	form := url.Values{}
-	form.Set("client_id", o.cfg.DiscordClientID)
-	form.Set("client_secret", o.cfg.DiscordClientSecret)
 	form.Set("grant_type", "refresh_token")
 	form.Set("refresh_token", t.RefreshToken)
 
@@ -209,6 +215,10 @@ func (o *OAuth) ResolveExternalAsset(ctx context.Context, imageURL string) (stri
 }
 
 func (o *OAuth) postForm(ctx context.Context, form url.Values) (*tokenResponse, error) {
+	form.Set("client_id", o.cfg.DiscordClientID)
+	if o.cfg.DiscordClientSecret != "" {
+		form.Set("client_secret", o.cfg.DiscordClientSecret)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err

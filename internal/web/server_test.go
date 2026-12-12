@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -172,6 +173,53 @@ func TestDotStateStartupGrace(t *testing.T) {
 	}
 	if got := dotState(false, startupGrace+time.Second); got != "bad" {
 		t.Errorf("stale boot = %q, want bad", got)
+	}
+}
+
+func TestDiscordLoginAttemptIsSingleUse(t *testing.T) {
+	cfg := &config.Config{DiscordClientID: "app-id", DiscordRedirectURI: config.DefaultRedirectURI(":8097")}
+	oauth := discord.NewOAuth(cfg, nil, slog.Default())
+	handler := New(cfg, oauth, nil, nil, nil, nil, slog.Default()).Handler()
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/discord", nil))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login status = %d, want 302", rec.Code)
+	}
+	response := rec.Result()
+	defer response.Body.Close()
+	location, err := response.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := location.Query()
+	cookies := response.Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "oauth_state" || cookies[0].Value == "" || q.Get("state") != cookies[0].Value {
+		t.Fatal("login did not set the matching state cookie")
+	}
+	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" {
+		t.Fatal("login did not send a PKCE challenge")
+	}
+
+	callback := "/auth/discord/callback?error=access_denied&state=" + url.QueryEscape(q.Get("state"))
+	sendCallback := func(cookie *http.Cookie) string {
+		req := httptest.NewRequest(http.MethodGet, callback, nil)
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("callback status = %d, want 400", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if body := sendCallback(&http.Cookie{Name: "oauth_state", Value: "different-state"}); !strings.Contains(body, "bad or missing state") {
+		t.Errorf("mismatched callback: %q", body)
+	}
+	if body := sendCallback(cookies[0]); !strings.Contains(body, "access_denied") {
+		t.Errorf("first valid callback: %q", body)
+	}
+	if body := sendCallback(cookies[0]); !strings.Contains(body, "bad or missing state") {
+		t.Errorf("replayed callback: %q", body)
 	}
 }
 
@@ -1124,6 +1172,11 @@ func TestIndexFixCards(t *testing.T) {
 	if hidden(body, "fixes-aside") {
 		t.Error("fresh install should show the aside")
 	}
+	// the device sign in is the primary path, the pkce redirect stays as a
+	// fallback under it
+	if !strings.Contains(body, `id="device-start"`) || !strings.Contains(body, `id="device-fallback-details"`) {
+		t.Error("fresh install should offer the device sign in with the pkce fallback")
+	}
 
 	// linked but still no server: the discord card clears and the aside
 	// stays for the server card
@@ -1133,6 +1186,9 @@ func TestIndexFixCards(t *testing.T) {
 	}
 	if hidden(body, "fix-connect-server") || hidden(body, "fixes-aside") {
 		t.Error("linked with no server should keep the server card and the aside")
+	}
+	if strings.Contains(body, `id="device-start"`) {
+		t.Error("linked install should not offer the device sign in")
 	}
 	if !hidden(body, "fix-test-presence") {
 		t.Error("the test card needs a configured server, want it hidden")
@@ -1161,6 +1217,43 @@ func TestIndexFixCards(t *testing.T) {
 	}
 	if hidden(body, "fix-test-presence") {
 		t.Error("a linked setup with nothing playing should show the test card")
+	}
+
+	// multi-user jellyfin with nothing playing: the username card takes
+	// priority and the test card waits, since "everything is set up" would
+	// be a lie while the username is still unpinned
+	muJf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions":
+			_, _ = w.Write([]byte("[]"))
+		case "/Users":
+			_, _ = w.Write([]byte(`[{"Name":"ethxn"},{"Name":"mom"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(muJf.Close)
+	muCfg := &config.Config{JellyfinURL: muJf.URL, JellyfinAPIKey: "key"}
+	body = renderFor(t, muCfg, true, true)
+	if hidden(body, "fix-jf-users") {
+		t.Error("a multi-user server should show the username card")
+	}
+	if !hidden(body, "fix-test-presence") {
+		t.Error("the test card should wait while the username card is open")
+	}
+	if hidden(body, "fixes-aside") {
+		t.Error("the aside should stay for the username card")
+	}
+
+	// pinning the username clears the users card and the test card becomes
+	// the only one left
+	muCfg.JellyfinUsername = "ethxn"
+	body = renderFor(t, muCfg, true, true)
+	if !hidden(body, "fix-jf-users") {
+		t.Error("pinning the username should hide the users card")
+	}
+	if hidden(body, "fix-test-presence") {
+		t.Error("with everything else resolved the test card should show")
 	}
 
 	// everything resolved: something is playing, so no cards are left and

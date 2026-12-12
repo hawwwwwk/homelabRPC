@@ -353,6 +353,23 @@ func (s *PlexSource) resolveArtwork(ctx context.Context, base string, sess plexS
 	return pub
 }
 
+// LanArtProblem reports whether plex artwork cannot reach discord: at least
+// one configured server is only reachable on the local network, the relay that
+// works around that is disabled, and there is no public art url in front. the
+// web layer uses this for its "please fix" card. lan verdicts are memoized per
+// url inside isLanHost, so repeat calls are cheap.
+func (s *PlexSource) LanArtProblem(ctx context.Context) bool {
+	if s.relay != nil || s.cfg.PublicArtURL != "" {
+		return false
+	}
+	for _, base := range s.cfg.PlexURLList() {
+		if s.isLanHost(ctx, base) {
+			return true
+		}
+	}
+	return false
+}
+
 // isLanHost reports whether a plex server url is only reachable from the
 // local network, i.e. discord cannot fetch its images directly. plex.direct
 // urls embed the address in their first label. other hosts are resolved once
