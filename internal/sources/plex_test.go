@@ -532,6 +532,11 @@ func TestPlexHostIsLan(t *testing.T) {
 		{"http://127.0.0.1:32400", true},
 		{"https://10-251-252-145.1c0306501d274de39dd4c2c7ebf959f9.plex.direct:32400", true},
 		{"http://[fd00::1]:32400", true},
+		// a public embedded ip is a direct wan connection, not lan only
+		{"https://76-20-48-16.1c0306501d274de39dd4c2c7ebf959f9.plex.direct:32401", false},
+		{"https://8-8-8-8.1c0306501d274de39dd4c2c7ebf959f9.plex.direct:32400", false},
+		// the 0.0.0.0 placeholder for relay-only servers is not fetchable
+		{"https://0-0-0-0.1c0306501d274de39dd4c2c7ebf959f9.plex.direct:32400", true},
 		{"not a url", true}, // unparseable: assume lan, fail soft
 		{"", true},
 	}
@@ -714,6 +719,13 @@ func TestPlexLanArtProblem(t *testing.T) {
 	publicURL := NewPlex(&config.Config{ArtRelay: "off", PlexURL: lan, PlexToken: "tok", PublicArtURL: "https://art.example.com"}, slog.Default())
 	if publicURL.LanArtProblem(ctx) {
 		t.Error("public art url set, want no problem flagged")
+	}
+	// a plex.direct url with a public embedded ip is reachable from discord
+	// even with the relay off, so it must not be flagged (iris's false
+	// positive: a wan connection shaped like a lan one)
+	wan := NewPlex(&config.Config{ArtRelay: "off", PlexURL: "https://76-20-48-16.1c0306501d274de39dd4c2c7ebf959f9.plex.direct:32401", PlexToken: "tok"}, slog.Default())
+	if wan.LanArtProblem(ctx) {
+		t.Error("public plex.direct server with relay off, want no problem flagged")
 	}
 	none := NewPlex(&config.Config{ArtRelay: "off"}, slog.Default())
 	if none.LanArtProblem(ctx) {

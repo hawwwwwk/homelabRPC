@@ -398,9 +398,15 @@ func plexHostIsLan(ctx context.Context, rawURL string) bool {
 		return isLanIP(ip)
 	}
 	if strings.HasSuffix(host, ".plex.direct") {
-		// direct addresses ride in the first label with dots replaced by dashes
+		// direct addresses ride in the first label with dots replaced by
+		// dashes. the embedded address decides the verdict: a private or
+		// link-local one is lan only, but a public one is a direct wan
+		// connection discord can fetch. the 0.0.0.0 placeholder plex hands
+		// out for relay-only servers is not fetchable either, so it stays
+		// flagged.
 		if first, _, _ := strings.Cut(host, "."); dashedIPv4(first) {
-			return true
+			ip := net.ParseIP(strings.ReplaceAll(first, "-", "."))
+			return ip == nil || ip.IsUnspecified() || isLanIP(ip)
 		}
 	}
 	resolver := &net.Resolver{}
