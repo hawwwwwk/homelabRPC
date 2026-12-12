@@ -25,37 +25,31 @@ open `http://<docker-host-ip>:8097` in your browser to use the dashboard.
 
 #### link Discord
 
-open the dashboard and click **sign in with discord**. a user code and a qr code show up: open the link on any device (your phone works great), log in to Discord and approve. the page updates on its own once you're linked.
+open the dashboard and click **sign in with discord**. a user code and a qr code show up. open the link on any device (your phone works great), log in to Discord and approve. the page updates on its own once you're linked.
 
-no ssh tunnel, no localhost callback, no public domain. the container only needs outbound internet access. this is Discord's device authorization flow (RFC 8628), the same one consoles use. the code expires after 5 minutes, so if you take too long just start over.
+the container should only need outbound internet access. this is Discord's device authorization flow (RFC 8628), the same one consoles use.
 
 > note: media server urls must be reachable *from the container*.
-> cover art also needs to be reachable by Discord's media proxy without server credentials.
+> cover art also needs to be reachable by Discord's media proxy without server credentials. if your jellyfin instance is only local to your network, you'll need to use litterbox as an art relay. 
 > playback details still work when artwork is unavailable.
 
-#### use your own Discord app (optional)
+#### BYODA (bring your own discord app, duh) (optional)
 
 in the [Discord Developer Portal](https://discord.com/developers/applications), enable the Social SDK for your app.
 set `DISCORD_CLIENT_ID` in `.env` to your app's Application ID.
 a bot token isn't used for Discord account linking.
 
-the device sign in needs no redirect registration and works with a public client, no secret. the older browser-redirect fallback still needs a callback: add `http://localhost:8097/auth/discord/callback` under **OAuth2 → Redirects**, set `DISCORD_REDIRECT_URI` to it, and open the web ui at that callback's origin. if you keep your app confidential, set its `DISCORD_CLIENT_SECRET` in `.env`. if switching apps, unlink Discord, recreate the container with the new settings, and connect again.
+the device sign in needs no redirect registration and works with a public client, no secret. the older browser-redirect fallback still needs a callback: add `http://localhost:8097/auth/discord/callback` under **OAuth2 → Redirects**, set `DISCORD_REDIRECT_URI` to it, and open the web ui at that callback's origin. if you keep your app confidential, set its `DISCORD_CLIENT_SECRET` in `.env`.
 
 ## configuration
 
-use the dashboard to connect your media servers and tweak presence. the **general**
-panel also lets you reorder playback priority. settings saved in the dashboard
-persist in `settings.json` and take precedence over the corresponding environment
-variables.
+use the dashboard to connect your media servers and tweak presence. the **general** panel also lets you reorder playback priority. settings saved in the dashboard persist in `settings.json` and take precedence over the corresponding environment variables.
 
-with Docker Compose, use `.env` for variables already referenced in
-`docker-compose.yml`. to set any other variable below, add it under the
-`homelabrpc` service's `environment:` section.
+with Docker Compose, use `.env` for variables already referenced in `docker-compose.yml`. to set any other variable below, add it under the `homelabrpc` service's `environment:` section.
 
 ### Discord
 
-the shared homelabRPC app works with the defaults. set an application ID to use
-your own app, and add a secret only if your app is confidential.
+the shared homelabRPC app works with the defaults.
 
 | env var | default | what it does |
 |---|---|---|
@@ -67,14 +61,16 @@ your own app, and add a secret only if your app is confidential.
 
 ### media servers
 
-for Jellyfin, supply the URL and an API key. for Plex, use **plex → connection → sign in with plex** to discover and select your servers, or set the URL and token manually. media server URLs must be reachable from the container.
+for Jellyfin, supply the URL and an API key. 
+for Plex, use **plex → connection → sign in with plex** to discover and select your servers, or set the URL and token manually. 
+*media server URLs must be reachable from the container.*
 
 | env var | default | what it does |
 |---|---|---|
 | `JELLYFIN_URL` | unset | Jellyfin base URL |
 | `JELLYFIN_API_KEY` | unset | API key from the Jellyfin dashboard |
 | `JELLYFIN_USERNAME` | unset | only track this Jellyfin user when set |
-| `PLEX_URL` | unset | Plex base URL, or a comma-separated list of server URLs |
+| `PLEX_URL` | unset | Plex base URL, or a comma-separated list of server URLs (this gets automatically set when signing in) |
 | `PLEX_TOKEN` | unset | Plex account token for manual setup |
 | `PLEX_USERNAME` | unset | only track this Plex user when set |
 
@@ -109,7 +105,6 @@ for Jellyfin, supply the URL and an API key. for Plex, use **plex → connection
 
 ## caveats
 
-- presence is tied to your own account. it replaces your real client's presence while active!
 - tokens in `/data/tokens.json` are sensitive. the volume is local to your server.
 
 ## project layout
