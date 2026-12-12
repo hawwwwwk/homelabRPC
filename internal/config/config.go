@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -373,19 +372,6 @@ func DefaultRedirectURI(listenAddr string) string {
 		port = "8097"
 	}
 	return "http://localhost:" + port + "/auth/discord/callback"
-}
-
-// Validate reports settings that are still missing and clamps the poll
-// interval. nothing it reports is fatal: the web page serves and its
-// "please fix" cards walk the user through whatever is left to set up.
-func (c *Config) Validate() error {
-	if c.DiscordClientSecret == "" {
-		return fmt.Errorf("missing required settings: DISCORD_CLIENT_SECRET")
-	}
-	if c.PollInterval < time.Second {
-		c.PollInterval = time.Second
-	}
-	return nil
 }
 
 func env(key, def string) string {

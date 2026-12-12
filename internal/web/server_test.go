@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -172,6 +173,53 @@ func TestDotStateStartupGrace(t *testing.T) {
 	}
 	if got := dotState(false, startupGrace+time.Second); got != "bad" {
 		t.Errorf("stale boot = %q, want bad", got)
+	}
+}
+
+func TestDiscordLoginAttemptIsSingleUse(t *testing.T) {
+	cfg := &config.Config{DiscordClientID: "app-id", DiscordRedirectURI: config.DefaultRedirectURI(":8097")}
+	oauth := discord.NewOAuth(cfg, nil, slog.Default())
+	handler := New(cfg, oauth, nil, nil, nil, nil, slog.Default()).Handler()
+
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/discord", nil))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("login status = %d, want 302", rec.Code)
+	}
+	response := rec.Result()
+	defer response.Body.Close()
+	location, err := response.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := location.Query()
+	cookies := response.Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "oauth_state" || cookies[0].Value == "" || q.Get("state") != cookies[0].Value {
+		t.Fatal("login did not set the matching state cookie")
+	}
+	if q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" {
+		t.Fatal("login did not send a PKCE challenge")
+	}
+
+	callback := "/auth/discord/callback?error=access_denied&state=" + url.QueryEscape(q.Get("state"))
+	sendCallback := func(cookie *http.Cookie) string {
+		req := httptest.NewRequest(http.MethodGet, callback, nil)
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("callback status = %d, want 400", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	if body := sendCallback(&http.Cookie{Name: "oauth_state", Value: "different-state"}); !strings.Contains(body, "bad or missing state") {
+		t.Errorf("mismatched callback: %q", body)
+	}
+	if body := sendCallback(cookies[0]); !strings.Contains(body, "access_denied") {
+		t.Errorf("first valid callback: %q", body)
+	}
+	if body := sendCallback(cookies[0]); !strings.Contains(body, "bad or missing state") {
+		t.Errorf("replayed callback: %q", body)
 	}
 }
 

@@ -38,22 +38,47 @@ episode info, and elapsed time. Both servers can run at once.
 
 ```bash
 cp .env.example .env
-# fill in DISCORD_CLIENT_SECRET
 docker compose up -d --build
 ```
 
 then open <http://localhost:8097> and hit **connect discord**.
+the default uses the homelabRPC Discord app, so you only need to approve access
+to your Discord account.
+
+if Docker runs on a different machine, run this from the machine with your
+browser, then open the same localhost URL to link Discord:
+
+```bash
+ssh -N -L 8097:127.0.0.1:8097 user@homelab
+```
+
+you can close the tunnel after linking. the container refreshes the Discord
+tokens itself.
 
 > note: media server urls must be reachable *from the container*.
 > cover art also needs to be reachable by Discord's media proxy without server
 > credentials.
 > playback details still work when artwork is unavailable.
 
+#### use your own Discord app (optional)
+
+in the [Discord Developer Portal](https://discord.com/developers/applications),
+enable the Social SDK for your app and add
+`http://localhost:8097/auth/discord/callback` under **OAuth2 → Redirects**.
+set `DISCORD_CLIENT_ID` in `.env` to your app's Application ID.
+a bot token isn't used for Discord account linking.
+
+enable **Public Client** to use it without a secret. if you keep your app
+confidential, set its `DISCORD_CLIENT_SECRET` in `.env`. for a different URL,
+register the exact callback in Discord, set `DISCORD_REDIRECT_URI` to it, and
+open the web ui at that callback's origin. if switching apps, unlink Discord,
+recreate the container with the new settings, and connect again.
+
 ## configuration
 
 | env var | required | default | what |
 |---|---|---|---|
-| `DISCORD_CLIENT_SECRET` | yes | none | client secret for Discord linking |
+| `DISCORD_CLIENT_SECRET` | only for a confidential app | none | client secret for your own confidential Discord app |
 | `JELLYFIN_URL` | no | none | jellyfin base url |
 | `JELLYFIN_API_KEY` | no | none | jellyfin api key |
 | `PLEX_URL` | no | (via ui) | plex base url, comma-separated for multiple servers, normally set by the web ui sign-in |

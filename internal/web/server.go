@@ -4,12 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"embed"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -37,6 +38,10 @@ type Server struct {
 	log      *slog.Logger
 	tmpl     *template.Template
 	saveMu   sync.Mutex // serializes merging, persisting and applying settings
+	// Discord PKCE verifiers stay in the server and are consumed on callback.
+	discordLoginMu sync.Mutex
+	discordLogins  map[string]discordLogin
+
 	// plexAuth drives the plex.tv pin sign-in flow. it is nil until the caller
 	// injects a client (see SetPlexAuth), so the sign-in endpoints report an
 	// error instead of crashing when plex auth was never wired up.
@@ -54,6 +59,11 @@ type Server struct {
 	startedAt time.Time
 }
 
+type discordLogin struct {
+	verifier  string
+	expiresAt time.Time
+}
+
 // OnRestart registers a callback fired after general config is saved.
 func (s *Server) OnRestart(fn func()) { s.restart = fn }
 
@@ -62,7 +72,10 @@ func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *s
 	if err != nil {
 		panic(err)
 	}
-	return &Server{cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl, sign: &plexSignIn{}, startedAt: time.Now()}
+	return &Server{
+		cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl,
+		discordLogins: make(map[string]discordLogin), sign: &plexSignIn{}, startedAt: time.Now(),
+	}
 }
 
 // SetPlexAuth injects the plex.tv client used by the sign-in endpoints. It is
@@ -628,35 +641,53 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		http.Error(w, "server error", http.StatusInternalServerError)
+	state := rand.Text()
+	var random [32]byte
+	rand.Read(random[:])
+	verifier := base64.RawURLEncoding.EncodeToString(random[:])
+	now := time.Now()
+	expiresAt := now.Add(10 * time.Minute)
+
+	s.discordLoginMu.Lock()
+	maps.DeleteFunc(s.discordLogins, func(_ string, login discordLogin) bool {
+		return !now.Before(login.expiresAt)
+	})
+	const maxPendingDiscordLogins = 128
+	if len(s.discordLogins) >= maxPendingDiscordLogins {
+		s.discordLoginMu.Unlock()
+		http.Error(w, "too many pending Discord logins, try again later", http.StatusTooManyRequests)
 		return
 	}
-	state := hex.EncodeToString(b)
+	s.discordLogins[state] = discordLogin{verifier: verifier, expiresAt: expiresAt}
+	s.discordLoginMu.Unlock()
+
 	http.SetCookie(w, &http.Cookie{
 		Name:     "oauth_state",
 		Value:    state,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Path:     "/",
-		Expires:  time.Now().Add(10 * time.Minute),
+		Expires:  expiresAt,
 	})
-	http.Redirect(w, r, s.oauth.AuthorizeURL(state), http.StatusFound)
+	http.Redirect(w, r, s.oauth.AuthorizeURL(state, verifier), http.StatusFound)
 }
 
 func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	cookie, err := r.Cookie("oauth_state")
-	if err != nil || cookie.Value == "" || cookie.Value != state {
-		have := "<none>"
-		if err == nil {
-			have = cookie.Value
-		}
-		s.log.Warn("oauth state mismatch", "got", state, "cookie", have)
+	if err != nil || state == "" || cookie.Value != state {
 		http.Error(w, "bad or missing state, try linking again", http.StatusBadRequest)
 		return
 	}
+	s.discordLoginMu.Lock()
+	login, ok := s.discordLogins[state]
+	delete(s.discordLogins, state)
+	s.discordLoginMu.Unlock()
+	if !ok || !time.Now().Before(login.expiresAt) {
+		http.Error(w, "bad or missing state, try linking again", http.StatusBadRequest)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: "oauth_state", Value: "", Path: "/", MaxAge: -1})
 	if e := r.URL.Query().Get("error"); e != "" {
 		desc := r.URL.Query().Get("error_description")
 		http.Error(w, "discord returned an error: "+e+" "+desc, http.StatusBadRequest)
@@ -667,14 +698,13 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing code", http.StatusBadRequest)
 		return
 	}
-	if err := s.oauth.HandleCallback(r.Context(), code); err != nil {
+	if err := s.oauth.HandleCallback(r.Context(), code, login.verifier); err != nil {
 		s.log.Error("oauth callback failed", "error", err)
 		http.Error(w, "discord login failed: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	// token is on disk now, tell the gateway loop to stop idling
 	s.gw.Wake()
-	http.SetCookie(w, &http.Cookie{Name: "oauth_state", Value: "", Path: "/", MaxAge: -1})
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 

@@ -29,18 +29,14 @@ func main() {
 		log.Error("config", "error", err)
 		os.Exit(1)
 	}
-	// settings.json overrides win over env vars, then we validate the result
+	// settings.json overrides win over env vars
 	prefs, err := settings.New(cfg.DataDir)
 	if err != nil {
 		log.Error("settings store", "error", err)
 		os.Exit(1)
 	}
 	prefs.Get().General.Apply(cfg)
-	// an incomplete config is not fatal: the page serves and its "please
-	// fix" cards walk the user through whatever is missing
-	if err := cfg.Validate(); err != nil {
-		log.Warn("incomplete config", "error", err)
-	}
+	cfg.PollInterval = max(time.Second, cfg.PollInterval)
 	if cfg.Debug {
 		log = slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
 			Level: slog.LevelDebug,

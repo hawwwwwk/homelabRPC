@@ -7,7 +7,8 @@ services:
       - "8097:8097"
     environment:
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-1579962581974646997}
-      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+      DISCORD_REDIRECT_URI: ${DISCORD_REDIRECT_URI:-}
       JELLYFIN_URL: ${JELLYFIN_URL}
       JELLYFIN_API_KEY: ${JELLYFIN_API_KEY}
       # optional plex source, runs alongside jellyfin or instead of it
@@ -23,7 +24,6 @@ services:
       # JELLYFIN_USERNAME: your-jellyfin-username
       # ACTIVITY_NAME: Jellyfin
       # POLL_INTERVAL_SECONDS: "5"
-      # DISCORD_REDIRECT_URI: http://localhost:8097/auth/discord/callback
       DISCORD_DEBUG: ${DISCORD_DEBUG:-0}
     volumes:
       - homelabrpc-data:/data
