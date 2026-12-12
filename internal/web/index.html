@@ -165,9 +165,13 @@
     background: #f2f3f5;
   }
   .discord-empty { padding: 9px 10px; border-radius: 8px; background: var(--discord-card); }
-  .version { font-size: .85em; color: #555; white-space: nowrap; text-align: right; }
-  /* sign out button in the status bar, only rendered when dashboard auth is on */
-  .status-bar .signout { margin: 0; }
+  .version { font-size: .85em; color: #555; white-space: nowrap; }
+  /* status bar: version pinned to the far left, sign out to the far right.
+     both live inside the one continuous bar: 7.css gives .status-bar-field
+     flex-grow and a right border, which would split them into separate
+     cells, so both are neutralized here */
+  .status-bar .version { flex: 0 0 auto; border-right: 0; }
+  .status-bar .signout { flex: 0 0 auto; border-right: 0; margin: 0 0 0 auto; }
   .status-bar .signout button { padding: .1rem .5rem; font-size: .9em; }
   .error-message { color: #a4262c; }
   .saved-message { color: #28743c; }
