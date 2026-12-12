@@ -305,8 +305,9 @@
     margin: .35rem 0;
     user-select: all;
   }
-  /* discord device flow qr: centered, small enough to scan from a laptop */
-  #device-qr { margin: .5rem auto; }
+  /* discord device flow qr: centered, small enough to scan from a laptop.
+     display block is required, margin auto does nothing on an inline img */
+  #device-qr { display: block; margin: .5rem auto; }
   .field select { width: 100%; box-sizing: border-box; }
   /* please fix aside: one block per known issue, text hugs the left */
   aside.fixes .fix-item { text-align: left; }
@@ -357,7 +358,7 @@
       <div id="device-msg" style="display:none"></div>
       <details id="device-fallback-details">
         <summary>trouble signing in?</summary>
-        <div class="hint">the classic browser redirect still works, but it needs this page reachable at the registered redirect uri. the device flow above only needs outbound internet.</div>
+        <div class="hint">the classic browser redirect still works, but it needs this page reachable at the registered redirect uri (localhost). the device flow above only needs outbound internet.</div>
         <form method="get" action="/auth/discord">
           <div class="save-row"><button type="submit">use browser redirect</button></div>
         </form>
