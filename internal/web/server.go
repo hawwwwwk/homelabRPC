@@ -617,7 +617,6 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 	}
 	assign(&merged.General.DiscordRedirectURI, req.DiscordRedirectURI)
 	assign(&merged.General.DiscordScopes, req.DiscordScopes)
-	assign(&merged.General.JellyfinURL, req.JellyfinURL)
 	assign(&merged.General.JellyfinAPIKey, req.JellyfinAPIKey)
 	// the plex url field carries a comma-separated server list. blank keeps the
 	// stored value like every other assign field
@@ -631,11 +630,15 @@ func (s *Server) handleConfigPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	assign(&merged.General.PlexToken, req.PlexToken)
-	// the global activity name and the username filters are fields where blank
-	// is a valid value (no override / no user filter), so an included field
-	// sets them as-is instead of treating blank as "keep"
+	// the global activity name, the jellyfin url and the username filters are
+	// fields where blank is a valid value (no override / no server / no user
+	// filter), so an included field sets them as-is instead of treating blank
+	// as "keep"
 	if req.ActivityName != nil {
 		merged.General.ActivityName = *req.ActivityName
+	}
+	if req.JellyfinURL != nil {
+		merged.General.JellyfinURL = *req.JellyfinURL
 	}
 	if req.JellyfinUsername != nil {
 		merged.General.JellyfinUsername = *req.JellyfinUsername
