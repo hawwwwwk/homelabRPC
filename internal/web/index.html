@@ -356,6 +356,10 @@
         <div class="hint" id="device-countdown" style="text-align:center"></div>
       </div>
       <div id="device-msg" style="display:none"></div>
+      <details id="perms-note-details">
+        <summary>why does it ask for so many permissions?</summary>
+        <div class="hint">homelabRPC signs in with discord's presence scope (<code>openid sdk.social_layer_presence</code>). it only reads your profile and pushes the rich presence, but that one scope bundles friends list, blocked users and game invites into the same consent screen. discord has no narrower scope for this flow. if that bothers you, <a href="https://discord.com/developers/applications">register your own app</a> in the developer portal and point <code>DISCORD_CLIENT_ID</code> at it (<a href="https://docs.discord.com/developers/discord-social-sdk/core-concepts/oauth2-scopes">scope docs</a>), but you'll see the same permissions either way.</div>
+      </details>
       <details id="device-fallback-details">
         <summary>trouble signing in?</summary>
         <div class="hint">the classic browser redirect still works, but it needs this page reachable at the registered redirect uri (localhost). the device flow above only needs outbound internet.</div>
