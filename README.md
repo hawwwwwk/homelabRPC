@@ -125,3 +125,6 @@ Uses [7.css](https://github.com/khang-nd/7.css) components for the ui. The style
 - Optional idle disconnection
 - Gateway protocol stability
 - Option for extra/custom litterbox endpoint
+
+## AI disclosure
+this project was heavily AI assisted. tools used were Codex & Qwen 4. everything has been tested by hand and all executive decisions were made by maintainers. all docs and code were examined and scrutinised before publishing.
