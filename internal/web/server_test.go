@@ -1219,6 +1219,43 @@ func TestIndexFixCards(t *testing.T) {
 		t.Error("a linked setup with nothing playing should show the test card")
 	}
 
+	// multi-user jellyfin with nothing playing: the username card takes
+	// priority and the test card waits, since "everything is set up" would
+	// be a lie while the username is still unpinned
+	muJf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sessions":
+			_, _ = w.Write([]byte("[]"))
+		case "/Users":
+			_, _ = w.Write([]byte(`[{"Name":"ethxn"},{"Name":"mom"}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(muJf.Close)
+	muCfg := &config.Config{JellyfinURL: muJf.URL, JellyfinAPIKey: "key"}
+	body = renderFor(t, muCfg, true, true)
+	if hidden(body, "fix-jf-users") {
+		t.Error("a multi-user server should show the username card")
+	}
+	if !hidden(body, "fix-test-presence") {
+		t.Error("the test card should wait while the username card is open")
+	}
+	if hidden(body, "fixes-aside") {
+		t.Error("the aside should stay for the username card")
+	}
+
+	// pinning the username clears the users card and the test card becomes
+	// the only one left
+	muCfg.JellyfinUsername = "ethxn"
+	body = renderFor(t, muCfg, true, true)
+	if !hidden(body, "fix-jf-users") {
+		t.Error("pinning the username should hide the users card")
+	}
+	if hidden(body, "fix-test-presence") {
+		t.Error("with everything else resolved the test card should show")
+	}
+
 	// everything resolved: something is playing, so no cards are left and
 	// the aside leaves the layout
 	playing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

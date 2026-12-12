@@ -783,7 +783,10 @@
 {{$fixDiscord := not .Linked}}
 {{$fixServer := and (not .JellyfinURL) (not .PlexConfigured)}}
 {{$fixJFKey := and .JellyfinURL (not .JellyfinConfig)}}
-{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity)}}
+{{/* the test card is last in line: it only shows once every other card is
+     resolved, otherwise it claims "everything is set up" while another
+     card is still asking for setup */}}
+{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity) (not $fixServer) (not $fixJFKey) (not .JellyfinMultiUser)}}
 <aside class="fixes" id="fixes-aside" {{if not (or $fixDiscord $fixServer $fixJFKey .JellyfinMultiUser $fixTest)}}hidden{{end}}>
   <div class="window glass active">
     <div class="title-bar">
@@ -944,11 +947,15 @@
     // the whole aside leaves the layout once nothing is left to fix, which
     // lets the main window re-center. these mirror the template conditions
     // above so polls keep the cards in sync
+    const fixServer = d.jellyfinURL === "" && !d.plexConfigured;
+    const fixJFKey = d.jellyfinURL !== "" && !d.jellyfinConfigured;
     $("fix-discord").hidden = d.linked;
-    $("fix-connect-server").hidden = !(d.jellyfinURL === "" && !d.plexConfigured);
-    $("fix-jf-api-key").hidden = !(d.jellyfinURL !== "" && !d.jellyfinConfigured);
-    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity);
+    $("fix-connect-server").hidden = !fixServer;
+    $("fix-jf-api-key").hidden = !fixJFKey;
     $("fix-jf-users").hidden = !d.jellyfinMultiUser;
+    // same ordering as the template: the test card waits for every other
+    // card to resolve so it never contradicts them
+    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity && !fixServer && !fixJFKey && !d.jellyfinMultiUser);
     $("fixes-aside").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
   }
 
