@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -222,5 +223,78 @@ func TestValidPlaybackPriority(t *testing.T) {
 		if ValidPlaybackPriority(p) {
 			t.Errorf("ValidPlaybackPriority(%v) = true, want false", p)
 		}
+	}
+}
+
+func TestDashboardPasswordDisabledByDefault(t *testing.T) {
+	t.Setenv("AUTH_PASSWORD", "")
+	t.Setenv("AUTH_PASSWORD_FILE", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DashboardPassword != "" {
+		t.Errorf("DashboardPassword = %q, want empty when unset", c.DashboardPassword)
+	}
+}
+
+func TestDashboardPasswordFromEnv(t *testing.T) {
+	t.Setenv("AUTH_PASSWORD", "env-pass")
+	t.Setenv("AUTH_PASSWORD_FILE", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DashboardPassword != "env-pass" {
+		t.Errorf("DashboardPassword = %q, want env-pass", c.DashboardPassword)
+	}
+}
+
+func TestDashboardPasswordFromFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "password")
+	// secret files normally carry a trailing newline; it is not part of the password
+	if err := os.WriteFile(path, []byte("file-pass\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AUTH_PASSWORD", "")
+	t.Setenv("AUTH_PASSWORD_FILE", path)
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DashboardPassword != "file-pass" {
+		t.Errorf("DashboardPassword = %q, want file-pass", c.DashboardPassword)
+	}
+}
+
+func TestDashboardPasswordBothSetIsRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "password")
+	if err := os.WriteFile(path, []byte("file-pass"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AUTH_PASSWORD", "env-pass")
+	t.Setenv("AUTH_PASSWORD_FILE", path)
+	if _, err := Load(); err == nil {
+		t.Error("setting both AUTH_PASSWORD and AUTH_PASSWORD_FILE should fail")
+	}
+}
+
+func TestDashboardPasswordEmptyFileIsRejected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "password")
+	if err := os.WriteFile(path, []byte("  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AUTH_PASSWORD", "")
+	t.Setenv("AUTH_PASSWORD_FILE", path)
+	if _, err := Load(); err == nil {
+		t.Error("a whitespace-only secret file should fail")
+	}
+}
+
+func TestDashboardPasswordMissingFileIsRejected(t *testing.T) {
+	t.Setenv("AUTH_PASSWORD", "")
+	t.Setenv("AUTH_PASSWORD_FILE", filepath.Join(t.TempDir(), "nope"))
+	if _, err := Load(); err == nil {
+		t.Error("a missing secret file should fail")
 	}
 }
