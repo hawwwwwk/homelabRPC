@@ -1,5 +1,3 @@
-this will be de-slopped soon i promise :sob:
-
 # homelabRPC
 
 Publishes your jellyfin and plex activity as Discord rich presence on your own
@@ -7,8 +5,7 @@ account. Runs entirely on your server as a docker container, no desktop client
 needed.
 
 Movies and shows show up as **Watching**, music as **Listening**, with cover art,
-episode info, and elapsed time. Both servers can run at once. whichever one is
-actively playing wins the presence.
+episode info, and elapsed time. Both servers can run at once.
 
 ## how it works
 
@@ -28,60 +25,40 @@ actively playing wins the presence.
 
 ## setup
 
-### 1. get the discord client secret
-
-the discord application ships with the container (client id
-`1579962581974646997`), you just need its client secret:
-
-1. go to <https://discord.com/developers/applications> → open the **homelab rpc**
-   application
-2. under **OAuth2 → General**, copy the **Client Secret**
-3. make sure the redirect `http://localhost:8097/auth/discord/callback` is listed
-   (adjust if you expose the web ui differently)
-
-### 2. get your media server credentials
-
-at least one server is required, both can be configured at once:
+### get your media server credentials
 
 - **jellyfin**: dashboard → **Advanced** → **API Keys** → add a new key.
-- **plex**: nothing to set up here. once the web ui is up, open
-  **plex → connection** and hit **sign in with plex**: you get a short code to
-  approve at plex.tv, then pick which of your servers to track from the list it
-  discovers (multiple servers can be picked, whatever is playing wins). no
-  token digging through devtools. (`PLEX_URL`/`PLEX_TOKEN` env vars still work
+- **plex**: once the web ui is up, open **plex → connection** and hit
+  **sign in with plex**, then pick which of your servers to track from the list
+  it discovers. (`PLEX_URL`/`PLEX_TOKEN` env vars still work
   as a headless override. the token is the same `X-Plex-Token` value, see the
   [official guide](https://support.plex.tv/articles/204059436-finding-your-plex-token/).)
 
-### 3. configure and run
+### configure and run
 
 ```bash
 cp .env.example .env
-# fill in DISCORD_CLIENT_SECRET plus JELLYFIN_URL/JELLYFIN_API_KEY
-# (plex is added from the web ui afterwards, no env needed)
+# fill in DISCORD_CLIENT_SECRET
 docker compose up -d --build
 ```
 
 then open <http://localhost:8097> and hit **connect discord**.
 
-> note: media server urls must be reachable *from the container*. if jellyfin or
-> plex runs in another container, use its container name (e.g.
-> `http://jellyfin:8096`, `http://plex:32400`) or `http://host.docker.internal`
-> depending on your setup.
+> note: media server urls must be reachable *from the container*.
 > cover art also needs to be reachable by Discord's media proxy without server
-> credentials. set `PUBLIC_ART_URL` to the public address of this container and
-> artwork gets proxied through it (padded square, no credentials exposed).
+> credentials.
 > playback details still work when artwork is unavailable.
 
 ## configuration
 
 | env var | required | default | what |
 |---|---|---|---|
-| `DISCORD_CLIENT_SECRET` | yes | none | client secret of the shipped discord app |
-| `JELLYFIN_URL` | yes* | none | jellyfin base url, no trailing slash |
-| `JELLYFIN_API_KEY` | yes* | none | jellyfin api key |
+| `DISCORD_CLIENT_SECRET` | yes | none | client secret for Discord linking |
+| `JELLYFIN_URL` | no | none | jellyfin base url |
+| `JELLYFIN_API_KEY` | no | none | jellyfin api key |
 | `PLEX_URL` | no | (via ui) | plex base url, comma-separated for multiple servers, normally set by the web ui sign-in |
 | `PLEX_TOKEN` | no | (via ui) | plex token, normally set by the web ui sign-in |
-| `DISCORD_CLIENT_ID` | no | `1579962581974646997` | shipped app, override for your own |
+| `DISCORD_CLIENT_ID` | no | `1579962581974646997` | override for your own Discord app |
 | `DISCORD_REDIRECT_URI` | no | `http://localhost:8097/auth/discord/callback` | must match the app's redirect |
 | `JELLYFIN_USERNAME` | no | (all users) | only track this jellyfin user |
 | `PLEX_USERNAME` | no | (all users) | only track this plex user |
@@ -105,15 +82,8 @@ then open <http://localhost:8097> and hit **connect discord**.
 | `DATA_DIR` | no | `/data` | where tokens.json lives |
 | `DISCORD_DEBUG` | no | `0` | `1` for verbose gateway logging |
 
-\* required unless plex is configured. at least one media server has to be set
-up before the rpc polls anything: jellyfin via these env vars, or plex via the
-web ui sign-in. running both is fine.
-
 ## caveats
 
-- the `sdk.social_layer_presence` scope requires Discord approval via the Social
-  SDK form. the shipped app already has this, but if you override with your own
-  application you'll need to request it.
 - presence is tied to your own account. it replaces your real client's presence
   while active.
 - tokens in `/data/tokens.json` are sensitive. the volume is local to your server.

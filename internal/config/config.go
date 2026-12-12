@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-// defaultDiscordClientID ships with the container: this is the project's own
-// discord application, so users only need to provide the client secret and
-// link their discord. DISCORD_CLIENT_ID can still override it via env.
 const defaultDiscordClientID = "1579962581974646997"
 
 // defaultPauseIconURL ships with the container: the pause badge shown as the
@@ -378,11 +375,6 @@ func DefaultRedirectURI(listenAddr string) string {
 	return "http://localhost:" + port + "/auth/discord/callback"
 }
 
-// Validate checks that the required values are present. It runs after any
-// settings.json overrides have been applied, so env vars are optional as
-// long as the values are configured through the web UI. At least one media
-// server has to be fully configured: either jellyfin (url + api key) or plex
-// (url + token).
 // Validate reports settings that are still missing and clamps the poll
 // interval. nothing it reports is fatal: the web page serves and its
 // "please fix" cards walk the user through whatever is left to set up.
