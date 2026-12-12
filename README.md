@@ -8,7 +8,7 @@ movies and shows show up as *Watching*, music as *Listening*, with cover art,epi
 
 - Polls the jellyfin `/sessions` and plex `/status/sessions` apis for what you're watching
 - When both servers report playback at once, the configurable priority order breaks the tie.
-- You log in once through Discord's OAuth
+- You log in once through Discord's device authorization flow: a user code and qr, no browser redirect needed
 - The app then connects to Discord's gateway as you and pushes a presence update
 - Tokens are stored on a docker volume, so a restart doesn't need a re-login
 
@@ -25,17 +25,9 @@ open `http://<docker-host-ip>:8097` in your browser to use the dashboard.
 
 #### link Discord
 
-the shared Discord app has a registered `localhost` callback (pre-registered, nothing I can do about it). Discord only accepts *registered callbacks*, so use <http://localhost:8097> for the one-time link and click *connect discord* there.
+open the dashboard and click **sign in with discord**. a user code and a qr code show up: open the link on any device (your phone works great), log in to Discord and approve. the page updates on its own once you're linked.
 
-say Docker and your browser are on different machine. Open a terminal *on your browser machine* and run the command below. replace `user` with the SSH username you use to log into the Docker machine, and `192.168.1.50 with the NAS's IP:
-
-```bash
-ssh -N -L 8097:127.0.0.1:8097 user@192.168.1.50
-```
-
-leave that terminal open while you visit <http://localhost:8097> in your laptop's browser and click *connect discord*. once Discord is linked, press `Ctrl+C` in the terminal and go back to the dashboard at the host's IP. the container refreshes the Discord tokens itself.
-
-^^ this sucks a lot. I'm working on reducing the friction here, but Discord is very limiting and my options are horrible.
+no ssh tunnel, no localhost callback, no public domain. the container only needs outbound internet access. this is Discord's device authorization flow (RFC 8628), the same one consoles use. the code expires after 5 minutes, so if you take too long just start over.
 
 > note: media server urls must be reachable *from the container*.
 > cover art also needs to be reachable by Discord's media proxy without server credentials.
@@ -43,11 +35,11 @@ leave that terminal open while you visit <http://localhost:8097> in your laptop'
 
 #### use your own Discord app (optional)
 
-in the [Discord Developer Portal](https://discord.com/developers/applications), enable the Social SDK for your app and add `http://localhost:8097/auth/discord/callback` under **OAuth2 → Redirects**.
+in the [Discord Developer Portal](https://discord.com/developers/applications), enable the Social SDK for your app.
 set `DISCORD_CLIENT_ID` in `.env` to your app's Application ID.
 a bot token isn't used for Discord account linking.
 
-enable **Public Client** to use it without a secret. if you keep your app confidential, set its `DISCORD_CLIENT_SECRET` in `.env`. for a different URL, register the exact callback in Discord, set `DISCORD_REDIRECT_URI` to it, and open the web ui at that callback's origin. if switching apps, unlink Discord, recreate the container with the new settings, and connect again.
+the device sign in needs no redirect registration and works with a public client, no secret. the older browser-redirect fallback still needs a callback: add `http://localhost:8097/auth/discord/callback` under **OAuth2 → Redirects**, set `DISCORD_REDIRECT_URI` to it, and open the web ui at that callback's origin. if you keep your app confidential, set its `DISCORD_CLIENT_SECRET` in `.env`. if switching apps, unlink Discord, recreate the container with the new settings, and connect again.
 
 ## configuration
 
@@ -69,7 +61,7 @@ your own app, and add a secret only if your app is confidential.
 |---|---|---|
 | `DISCORD_CLIENT_ID` | `1579962581974646997` | Discord Application ID |
 | `DISCORD_CLIENT_SECRET` | unset | OAuth client secret for a confidential Discord app |
-| `DISCORD_REDIRECT_URI` | `http://localhost:8097/auth/discord/callback` | callback registered in the Discord app. the default uses the port from `LISTEN_ADDR` |
+| `DISCORD_REDIRECT_URI` | `http://localhost:8097/auth/discord/callback` | callback for the browser-redirect fallback only. the default uses the port from `LISTEN_ADDR` |
 | `DISCORD_SCOPES` | `openid sdk.social_layer_presence` | OAuth scopes requested when linking Discord |
 | `DISCORD_DEBUG` | `0` | set to `1` for verbose Discord gateway logging |
 
@@ -128,7 +120,7 @@ internal/config/   env config
 internal/discord/  oauth + gateway websocket client
 internal/sources/  jellyfin + plex sessions pollers
 internal/tokens/   json token persistence
-internal/web/      7.css status page + oauth callback endpoints
+internal/web/      7.css status page + oauth + device flow endpoints
 ```
 
 Uses [7.css](https://github.com/khang-nd/7.css) components for the ui. The stylesheet is bundled with the Go server in `internal/web/assets/7.css`.

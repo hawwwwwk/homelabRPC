@@ -50,6 +50,10 @@ type Server struct {
 	// token, user and discovered servers resolved once the pin is authorized.
 	// it is single-user state, guarded by its own mutex.
 	sign *plexSignIn
+	// device drives the discord device authorization flow (rfc 8628). it is
+	// nil when the server was built without an oauth client (some tests), in
+	// which case the device endpoints report unavailable.
+	device deviceAuthClient
 	// restart is invoked after saving general config. env-level values can't
 	// be hot-swapped safely, so main cancels the context and docker restarts
 	// the container with the new settings.json overrides applied.
@@ -75,13 +79,29 @@ func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *s
 	return &Server{
 		cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log, tmpl: tmpl,
 		discordLogins: make(map[string]discordLogin), sign: &plexSignIn{}, startedAt: time.Now(),
+		device: deviceClient(oauth),
 	}
+}
+
+// deviceClient adapts the concrete oauth client to the deviceAuthClient
+// interface, returning nil (not a typed nil) when oauth itself is nil so the
+// device endpoints can report unavailable instead of panicking.
+func deviceClient(oauth *discord.OAuth) deviceAuthClient {
+	if oauth == nil {
+		return nil
+	}
+	return oauth
 }
 
 // SetPlexAuth injects the plex.tv client used by the sign-in endpoints. It is
 // called from main once the stable client identifier has been loaded. leaving
 // it unset makes the sign-in endpoints report that plex auth is unavailable.
 func (s *Server) SetPlexAuth(c plexAuthClient) { s.plexAuth = c }
+
+// SetDeviceAuth injects the device authorization client used by the discord
+// device endpoints. mainly for tests; main builds it from the oauth client in
+// New.
+func (s *Server) SetDeviceAuth(c deviceAuthClient) { s.device = c }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -91,6 +111,10 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("GET /auth/discord", s.handleLogin)
 	mux.HandleFunc("GET /auth/discord/callback", s.handleCallback)
+	mux.HandleFunc("POST /auth/discord/device", s.handleDeviceStart)
+	mux.HandleFunc("GET /auth/discord/device/status", s.handleDeviceStatus)
+	mux.HandleFunc("POST /auth/discord/device/cancel", s.handleDeviceCancel)
+	mux.HandleFunc("GET /auth/discord/device/qr", s.handleDeviceQR)
 	mux.HandleFunc("POST /auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/status", s.handleStatus)
 	mux.HandleFunc("POST /api/settings", s.handleSettings)

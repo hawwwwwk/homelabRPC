@@ -1172,6 +1172,11 @@ func TestIndexFixCards(t *testing.T) {
 	if hidden(body, "fixes-aside") {
 		t.Error("fresh install should show the aside")
 	}
+	// the device sign in is the primary path, the pkce redirect stays as a
+	// fallback under it
+	if !strings.Contains(body, `id="device-start"`) || !strings.Contains(body, `id="device-fallback-details"`) {
+		t.Error("fresh install should offer the device sign in with the pkce fallback")
+	}
 
 	// linked but still no server: the discord card clears and the aside
 	// stays for the server card
@@ -1181,6 +1186,9 @@ func TestIndexFixCards(t *testing.T) {
 	}
 	if hidden(body, "fix-connect-server") || hidden(body, "fixes-aside") {
 		t.Error("linked with no server should keep the server card and the aside")
+	}
+	if strings.Contains(body, `id="device-start"`) {
+		t.Error("linked install should not offer the device sign in")
 	}
 	if !hidden(body, "fix-test-presence") {
 		t.Error("the test card needs a configured server, want it hidden")

@@ -33,6 +33,10 @@ type OAuth struct {
 
 	mu          sync.Mutex
 	lastRefresh time.Time
+
+	// device is the in-flight device authorization session (RFC 8628), if
+	// any. guarded by its own mutex inside deviceSession.
+	device deviceSession
 }
 
 func NewOAuth(cfg *config.Config, store *tokens.Store, log *slog.Logger) *OAuth {
