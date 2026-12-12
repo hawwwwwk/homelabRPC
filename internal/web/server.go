@@ -142,19 +142,23 @@ type viewData struct {
 	// JellyfinMultiUser feeds the "please fix" aside: the jellyfin server
 	// lists more than one user and no username is pinned yet, so the rpc may
 	// pick up someone else's playback.
-	JellyfinMultiUser bool             `json:"jellyfinMultiUser"`
-	PlexOK            bool             `json:"plexOK"`
-	PlexURL           string           `json:"plexURL"`
-	PlexConfigured    bool             `json:"plexConfigured"`
-	ArtPreference     string           `json:"artPreference"`
-	ActivityName      string           `json:"activityName"`
-	ActivityLine      string           `json:"activityLine"`
-	ActivityImage     string           `json:"activityImage"`
-	Activity          *activityPreview `json:"activity"`
-	Version           string           `json:"version"`
-	GwState           string           `json:"gwState"`
-	JfState           string           `json:"jfState"`
-	PlexState         string           `json:"plexState"`
+	JellyfinMultiUser bool   `json:"jellyfinMultiUser"`
+	PlexOK            bool   `json:"plexOK"`
+	PlexURL           string `json:"plexURL"`
+	PlexConfigured    bool   `json:"plexConfigured"`
+	// PlexLANArt feeds the "please fix" aside: plex is configured, but the
+	// servers are only reachable over lan, the art relay is off and no public
+	// art url is set, so discord cannot load the artwork.
+	PlexLANArt    bool             `json:"plexLANArt"`
+	ArtPreference string           `json:"artPreference"`
+	ActivityName  string           `json:"activityName"`
+	ActivityLine  string           `json:"activityLine"`
+	ActivityImage string           `json:"activityImage"`
+	Activity      *activityPreview `json:"activity"`
+	Version       string           `json:"version"`
+	GwState       string           `json:"gwState"`
+	JfState       string           `json:"jfState"`
+	PlexState     string           `json:"plexState"`
 }
 
 type activityPreview struct {
@@ -219,6 +223,11 @@ func (s *Server) statusData(ctx context.Context) viewData {
 		if names, err := s.jelly.Users(ctx); err == nil && len(names) > 1 {
 			d.JellyfinMultiUser = true
 		}
+	}
+	// the lan art warning only matters once plex is fully configured, the
+	// card would just be noise otherwise. lan verdicts are memoized per url
+	if d.PlexConfigured {
+		d.PlexLANArt = s.plex.LanArtProblem(ctx)
 	}
 	if user, ok := s.oauth.User(); ok {
 		d.Linked = true

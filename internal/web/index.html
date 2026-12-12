@@ -788,8 +788,8 @@
 {{/* the test card is last in line: it only shows once every other card is
      resolved, otherwise it claims "everything is set up" while another
      card is still asking for setup */}}
-{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity) (not $fixServer) (not $fixJFKey) (not .JellyfinMultiUser)}}
-<aside class="fixes" id="fixes-aside" {{if not (or $fixDiscord $fixServer $fixJFKey .JellyfinMultiUser $fixTest)}}hidden{{end}}>
+{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity) (not $fixServer) (not $fixJFKey) (not .JellyfinMultiUser) (not .PlexLANArt)}}
+<aside class="fixes" id="fixes-aside" {{if not (or $fixDiscord $fixServer $fixJFKey .JellyfinMultiUser .PlexLANArt $fixTest)}}hidden{{end}}>
   <div class="window glass active">
     <div class="title-bar">
       <h2 class="title-bar-text">please fix</h2>
@@ -815,6 +815,10 @@
       <div class="fix-item" id="fix-jf-users" {{if not .JellyfinMultiUser}}hidden{{end}}>
         <p>your jellyfin server has multiple users listed. pin your jellyfin username so only your sessions show up in the rpc.</p>
         <a href="#" id="fix-jf-users-link">open the username setting</a>
+      </div>
+      <div class="fix-item" id="fix-plex-lan-art" {{if not .PlexLANArt}}hidden{{end}}>
+        <p>plex is only reachable over your local network, so discord can't load its artwork. turn on the litterbox art relay to upload it to a public temp host instead.</p>
+        <a href="#" id="fix-plex-lan-art-link">open the art relay setting</a>
       </div>
       <div class="fix-item" id="fix-test-presence" {{if not $fixTest}}hidden{{end}}>
         <p>everything is set up but nothing is playing. start something on your media server and it should appear in the preview shortly.</p>
@@ -955,9 +959,10 @@
     $("fix-connect-server").hidden = !fixServer;
     $("fix-jf-api-key").hidden = !fixJFKey;
     $("fix-jf-users").hidden = !d.jellyfinMultiUser;
+    $("fix-plex-lan-art").hidden = !d.plexLANArt;
     // same ordering as the template: the test card waits for every other
     // card to resolve so it never contradicts them
-    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity && !fixServer && !fixJFKey && !d.jellyfinMultiUser);
+    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity && !fixServer && !fixJFKey && !d.jellyfinMultiUser && !d.plexLANArt);
     $("fixes-aside").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
   }
 
@@ -997,6 +1002,10 @@
   $("fix-jf-api-key-link").addEventListener("click", (e) => {
     e.preventDefault();
     flashFix(jfConnSections, "cfg-jellyfin-api-key");
+  });
+  $("fix-plex-lan-art-link").addEventListener("click", (e) => {
+    e.preventDefault();
+    flashFix(["general-details"], "cfg-art-relay");
   });
   $("fix-connect-jf").addEventListener("click", () => {
     flashFix(jfConnSections, "cfg-jellyfin-url");

@@ -698,6 +698,29 @@ func TestNewPlexHonorsArtRelay(t *testing.T) {
 	}
 }
 
+func TestPlexLanArtProblem(t *testing.T) {
+	ctx := context.Background()
+	// 127.0.0.1 and the dashed plex.direct form are lan without any dns
+	// lookup, so the checks stay deterministic offline
+	lan := "http://127.0.0.1:32400"
+	relayOff := NewPlex(&config.Config{ArtRelay: "off", PlexURL: lan, PlexToken: "tok"}, slog.Default())
+	if !relayOff.LanArtProblem(ctx) {
+		t.Error("relay off with a lan server, want the problem flagged")
+	}
+	relayOn := NewPlex(&config.Config{ArtRelay: "litterbox", PlexURL: lan, PlexToken: "tok"}, slog.Default())
+	if relayOn.LanArtProblem(ctx) {
+		t.Error("relay on, want no problem flagged")
+	}
+	publicURL := NewPlex(&config.Config{ArtRelay: "off", PlexURL: lan, PlexToken: "tok", PublicArtURL: "https://art.example.com"}, slog.Default())
+	if publicURL.LanArtProblem(ctx) {
+		t.Error("public art url set, want no problem flagged")
+	}
+	none := NewPlex(&config.Config{ArtRelay: "off"}, slog.Default())
+	if none.LanArtProblem(ctx) {
+		t.Error("no plex servers configured, want no problem flagged")
+	}
+}
+
 func TestPlexYear(t *testing.T) {
 	cases := []struct {
 		name string
