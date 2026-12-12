@@ -701,9 +701,6 @@
                 <div id="plex-signin-msg" style="display:none"></div>
               </div>
               <div id="plex-signin-pending" style="display:none">
-                <div class="save-row">
-                  <button id="plex-signin-open" type="button">open plex.tv</button>
-                </div>
                 <div class="hint" style="text-align:center">a plex tab will open, sign in there and approve this device, this page updates on its own</div>
                 <details id="plex-signin-code-details">
                   <summary>the link did not work?</summary>
@@ -713,7 +710,7 @@
                 <div class="hint" id="plex-signin-pending-msg" style="text-align:center">waiting for you to approve...</div>
               </div>
               <div id="plex-signin-authorized" style="display:none">
-                <div class="hint" id="plex-signin-user"></div>
+                <div class="hint" id="plex-signin-user" style="text-align:center"></div>
                 <div class="field">
                   <label>servers</label>
                   <div id="plex-server-list"></div>
@@ -1180,7 +1177,6 @@
     msg: $("plex-signin-msg"),
     pending: $("plex-signin-pending"),
     code: $("plex-signin-code"),
-    open: $("plex-signin-open"),
     pendingMsg: $("plex-signin-pending-msg"),
     authorized: $("plex-signin-authorized"),
     user: $("plex-signin-user"),
@@ -1295,16 +1291,16 @@
     // idle: nothing in flight, leave the current view alone
   }
 
-  plexUI.open.addEventListener("click", () => {
-    if (plexSignInLink) window.open(plexSignInLink, "_blank", "noopener");
-  });
-
   plexUI.start.addEventListener("click", async () => {
     plexUI.start.disabled = true;
     plexUI.msg.style.display = "none";
+    // open the popup synchronously from the click so popup blockers accept it,
+    // then send it to the auth url once the server hands back the code
+    const win = window.open("", "_blank");
     try {
       const r = await fetch("/api/plex/signin", {method: "POST"});
       if (!r.ok) {
+        if (win) win.close();
         showMsg(plexUI.msg, await r.text(), false);
         plexUI.start.disabled = false;
         return;
@@ -1312,9 +1308,11 @@
       const v = await r.json();
       plexUI.code.textContent = v.code;
       plexSetLink(v.link);
+      if (win && v.link) win.location.href = v.link;
       plexShowPending();
       plexPollTimer = setTimeout(plexPollSignIn, 1500);
     } catch (e) {
+      if (win) win.close();
       showMsg(plexUI.msg, "could not start plex sign in", false);
       plexUI.start.disabled = false;
     }
