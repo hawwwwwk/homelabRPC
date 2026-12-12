@@ -1,5 +1,11 @@
 # homelabRPC
 
+[![docker pulls](https://img.shields.io/docker/pulls/ethxn/homelabrpc)](https://hub.docker.com/r/ethxn/homelabrpc)
+[![version](https://img.shields.io/docker/v/ethxn/homelabrpc?sort=semver)](https://hub.docker.com/r/ethxn/homelabrpc/tags)
+[![image size](https://img.shields.io/docker/image-size/ethxn/homelabrpc)](https://hub.docker.com/r/ethxn/homelabrpc)
+[![go 1.26](https://img.shields.io/badge/go-1.26-00ADD8?logo=go&logoColor=white)](https://go.dev)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 shows your Jellyfin and Plex activity as Discord rich presence on your account. runs entirely on your server as a docker container, no desktop client needed!
 
 movies and shows show up as *Watching*, music as *Listening*, with cover art,episode info, and elapsed time.
