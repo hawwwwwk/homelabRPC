@@ -127,6 +127,14 @@ func pollLoop(ctx context.Context, log *slog.Logger, oauth *discord.OAuth, gw *d
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// master switch off: stop polling the media servers and keep
+			// the presence clear. the cached image state is kept, so
+			// re-enabling while the same item plays needs no fresh
+			// artwork lookup
+			if !cfg.Enabled() {
+				gw.SetActivity(nil)
+				continue
+			}
 			// both sources are polled every tick. a failing one is skipped
 			// for this tick instead of clearing the presence
 			var jnp, pnp *sources.NowPlaying

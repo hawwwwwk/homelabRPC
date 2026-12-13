@@ -101,13 +101,14 @@ type Config struct {
 	PollInterval time.Duration
 	Debug        bool
 
-	// toggleMu guards the presence toggles and the cover badge mode below:
-	// the web ui rewrites them at runtime while the poll loop reads them,
-	// same deal as nameMu.
-	toggleMu     sync.RWMutex
-	ShowProgress bool   // include playback timestamps in the presence
-	ShowPaused   bool   // keep publishing presence while paused
-	Badge        string // cover badge preference: "off", "logo", "pause" or "playpause"
+	// toggleMu guards the presence toggles, the cover badge mode and the
+	// master switch below: the web ui rewrites them at runtime while the
+	// poll loop reads them, same deal as nameMu.
+	toggleMu      sync.RWMutex
+	MasterEnabled bool   // master on/off switch: off stops all presence work
+	ShowProgress  bool   // include playback timestamps in the presence
+	ShowPaused    bool   // keep publishing presence while paused
+	Badge         string // cover badge preference: "off", "logo", "pause" or "playpause"
 
 	// fmtMu guards the presence line templates and the listening artwork
 	// mode: the web ui rewrites them at runtime while the poll loop reads
@@ -160,6 +161,7 @@ func Load() (*Config, error) {
 		JellyfinIconURL:       env("JELLYFIN_ICON_URL", defaultJellyfinIconURL),
 		PlexIconURL:           env("PLEX_ICON_URL", defaultPlexIconURL),
 		Badge:                 env("BADGE_MODE", DefaultBadgeMode),
+		MasterEnabled:         envBool("ENABLED", true),
 		ActivityName:          os.Getenv("ACTIVITY_NAME"),
 		JellyfinWatchingName:  env("JELLYFIN_WATCHING_NAME", DefaultJellyfinWatchingName),
 		JellyfinListeningName: env("JELLYFIN_LISTENING_NAME", DefaultJellyfinListeningName),
@@ -262,6 +264,23 @@ func (c *Config) SetActivityNames(jellyfinWatching, jellyfinListening, plexWatch
 	c.JellyfinListeningName = jellyfinListening
 	c.PlexWatchingName = plexWatching
 	c.PlexListeningName = plexListening
+}
+
+// Enabled reports the master switch. When it is off the poll loop stops
+// polling the media servers and the presence gets cleared, so the web ui
+// can rewrite it at runtime while those read it, same deal as the rest of
+// the toggleMu fields.
+func (c *Config) Enabled() bool {
+	c.toggleMu.RLock()
+	defer c.toggleMu.RUnlock()
+	return c.MasterEnabled
+}
+
+// SetEnabled replaces the master switch under the config lock.
+func (c *Config) SetEnabled(on bool) {
+	c.toggleMu.Lock()
+	defer c.toggleMu.Unlock()
+	c.MasterEnabled = on
 }
 
 // Presence returns the two presence toggles (progress timestamps and the
