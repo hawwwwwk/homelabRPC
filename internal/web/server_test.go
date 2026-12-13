@@ -533,6 +533,83 @@ func TestHandleSettingsPresenceTogglesLive(t *testing.T) {
 	}
 }
 
+// TestHandleSettingsMasterSwitchLive checks that the master switch is
+// persisted and applied to the running config, that flipping it off clears
+// the presence right away, and that saves not mentioning it leave it alone.
+func TestHandleSettingsMasterSwitchLive(t *testing.T) {
+	cfg := &config.Config{
+		JellyfinURL:    "http://127.0.0.1:1",
+		JellyfinAPIKey: "test-key",
+		MasterEnabled:  true,
+	}
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oauth := discord.NewOAuth(cfg, store, slog.Default())
+	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	// seed an activity: flipping the switch off has to clear it
+	gw.SetActivity(&discord.Activity{Details: "something is playing"})
+
+	// flip off
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"enabled":false}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if cfg.Enabled() {
+		t.Error("live master switch = true, want false")
+	}
+	if gw.CurrentActivity() != nil {
+		t.Error("presence survived the switch flip, want cleared")
+	}
+	var d viewData
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Enabled {
+		t.Error("status enabled = true, want false")
+	}
+	got := prefs.Get()
+	if got.General.Enabled == nil || *got.General.Enabled {
+		t.Errorf("stored enabled = %v, want pointer to false", got.General.Enabled)
+	}
+
+	// a save that doesn't mention the switch leaves it alone
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"jellyfinWatchingName":"Anime"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if cfg.Enabled() {
+		t.Error("unrelated save flipped the master switch, want still false")
+	}
+	got = prefs.Get()
+	if got.General.Enabled == nil || *got.General.Enabled {
+		t.Errorf("stored enabled = %v, want untouched pointer to false", got.General.Enabled)
+	}
+
+	// flip back on
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"enabled":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if !cfg.Enabled() {
+		t.Error("live master switch = false, want true")
+	}
+	got = prefs.Get()
+	if got.General.Enabled == nil || !*got.General.Enabled {
+		t.Errorf("stored enabled = %v, want pointer to true", got.General.Enabled)
+	}
+}
+
 // TestHandleSettingsListenHoverLive checks that the listening hover preference
 // is persisted, applied to the running config, validated, and left alone by
 // saves that don't mention it.
@@ -613,6 +690,7 @@ func TestSaveSettingsUpdatesPlaybackPreviewBeforeNextPoll(t *testing.T) {
 	cfg := &config.Config{
 		JellyfinURL: jellyfin.URL, JellyfinListeningName: "Jellyfin",
 		ShowPaused: true, ShowProgress: true, ListenArt: "album",
+		MasterEnabled: true,
 	}
 	prefs, err := settings.New(t.TempDir())
 	if err != nil {
@@ -904,6 +982,7 @@ func TestStatusPreviewUsesPlex(t *testing.T) {
 		ShowProgress:       true,
 		ShowPaused:         true,
 		WatchDetailsFormat: "",
+		MasterEnabled:      true,
 	}
 	prefs, err := settings.New(t.TempDir())
 	if err != nil {
@@ -1196,7 +1275,7 @@ func TestIndexFixCards(t *testing.T) {
 
 	// jellyfin url without an api key: the api key card takes over from the
 	// server card
-	cfg := &config.Config{JellyfinURL: "http://jellyfin.invalid", JellyfinUsername: "ethxn"}
+	cfg := &config.Config{JellyfinURL: "http://jellyfin.invalid", JellyfinUsername: "ethxn", MasterEnabled: true}
 	body = renderFor(t, cfg, true, false)
 	if !hidden(body, "fix-connect-server") {
 		t.Error("a configured url should hide the server card")
@@ -1233,7 +1312,7 @@ func TestIndexFixCards(t *testing.T) {
 		}
 	}))
 	t.Cleanup(muJf.Close)
-	muCfg := &config.Config{JellyfinURL: muJf.URL, JellyfinAPIKey: "key"}
+	muCfg := &config.Config{JellyfinURL: muJf.URL, JellyfinAPIKey: "key", MasterEnabled: true}
 	body = renderFor(t, muCfg, true, true)
 	if hidden(body, "fix-jf-users") {
 		t.Error("a multi-user server should show the username card")

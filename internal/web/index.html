@@ -49,16 +49,30 @@
     gap: .75rem;
   }
   .row button { white-space: nowrap; }
+  /* status orbs: the same glowing orb family as the master switch led, so
+     every indicator on the page reads as the same kind of light. the ok
+     state reuses the led's green exactly; warn and bad get the matching
+     amber and red orbs */
   .dot {
     display: inline-block;
-    width: 8px;
-    height: 8px;
+    width: 11px;
+    height: 11px;
     border-radius: 50%;
-    margin-right: .25rem;
+    margin-right: .35rem;
+    vertical-align: middle;
   }
-  .ok { background: #28743c; }
-  .warn { background: #c7831a; }
-  .bad { background: #a4262c; }
+  .ok {
+    background: radial-gradient(circle at 35% 30%, #d6ffd6, #46c046 55%, #1e8a1e);
+    box-shadow: 0 0 7px 1px rgba(70, 192, 70, .55), inset 0 1px 1px rgba(255, 255, 255, .6);
+  }
+  .warn {
+    background: radial-gradient(circle at 35% 30%, #ffe9a8, #d99a26 55%, #9c6a10);
+    box-shadow: 0 0 7px 1px rgba(217, 154, 38, .5), inset 0 1px 1px rgba(255, 255, 255, .55);
+  }
+  .bad {
+    background: radial-gradient(circle at 35% 30%, #ffb8b8, #cf4046 55%, #8a1c22);
+    box-shadow: 0 0 7px 1px rgba(207, 64, 70, .5), inset 0 1px 1px rgba(255, 255, 255, .5);
+  }
   .discord-preview {
     --discord-card: #242429;
     --discord-muted: #b5bac1;
@@ -328,6 +342,35 @@
     0%, 70% { background: #ffe9a8; }
     100% { background: transparent; }
   }
+  /* master switch: a win7-style power button. 7.css has no switch
+     component and no size variants for its buttons, so this builds on the
+     plain button styling with a taller hit area, an LED and an on/off
+     label. the off state swaps the LED to unlit grey */
+  .master-row { display: flex; align-items: center; gap: .6rem; margin-bottom: .7rem; }
+  .master-switch {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    min-height: 34px;
+    padding: 0 1.2rem;
+    font-size: 1.1em;
+    font-weight: 600;
+  }
+  .master-led {
+    flex: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #d6ffd6, #46c046 55%, #1e8a1e);
+    box-shadow: 0 0 7px 1px rgba(70, 192, 70, .55), inset 0 1px 1px rgba(255, 255, 255, .6);
+  }
+  .master-switch.off .master-led {
+    background: radial-gradient(circle at 35% 30%, #e3e3e3, #9c9c9c 55%, #6e6e6e);
+    box-shadow: inset 0 1px 1px rgba(255, 255, 255, .5);
+  }
+  #master-msg { text-align: center; margin-bottom: .5rem; }
 </style>
 </head>
 <body>
@@ -337,6 +380,13 @@
     <h1 class="title-bar-text">homelabRPC</h1>
   </div>
   <div class="window-body has-space">
+    <div class="master-row">
+      <button id="master-toggle" type="button" role="switch" class="master-switch{{if not .Enabled}} off{{end}}" aria-checked="{{if .Enabled}}true{{else}}false{{end}}" title="master switch">
+        <span class="master-led" aria-hidden="true"></span>
+        <span class="master-text">{{if .Enabled}}on{{else}}off{{end}}</span>
+      </button>
+    </div>
+    <div id="master-msg" style="display:none"></div>
     <fieldset>
       <legend>Discord</legend>
       <div class="row">
@@ -801,8 +851,9 @@
 {{$fixJFKey := and .JellyfinURL (not .JellyfinConfig)}}
 {{/* the test card is last in line: it only shows once every other card is
      resolved, otherwise it claims "everything is set up" while another
-     card is still asking for setup */}}
-{{$fixTest := and .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity) (not $fixServer) (not $fixJFKey) (not .JellyfinMultiUser) (not .PlexLANArt)}}
+     card is still asking for setup. the master switch being off is no
+     mystery to solve, so it hides the card too */}}
+{{$fixTest := and .Enabled .Linked (or .JellyfinConfig .PlexConfigured) (not .Activity) (not $fixServer) (not $fixJFKey) (not .JellyfinMultiUser) (not .PlexLANArt)}}
 <aside class="fixes" id="fixes-aside" {{if not (or $fixDiscord $fixServer $fixJFKey .JellyfinMultiUser .PlexLANArt $fixTest)}}hidden{{end}}>
   <div class="window glass active">
     <div class="title-bar">
@@ -887,6 +938,41 @@
   const jfText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
   const plexText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
 
+  // master switch: a win7-style power button. it goes through
+  // /api/settings, so it applies live and persists, no restart involved.
+  // the state rides along on every status poll, so other tabs and the
+  // poll itself keep this button in sync
+  const masterBtn = $("master-toggle");
+  const masterText = masterBtn.querySelector(".master-text");
+  let masterOn = {{if .Enabled}}true{{else}}false{{end}};
+  function renderMaster(on) {
+    masterOn = on;
+    masterBtn.classList.toggle("off", !on);
+    masterBtn.setAttribute("aria-checked", on ? "true" : "false");
+    setText(masterText, on ? "on" : "off");
+  }
+  masterBtn.addEventListener("click", async () => {
+    masterBtn.disabled = true;
+    try {
+      const r = await fetch("/api/settings", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({enabled: !masterOn}),
+      });
+      if (!r.ok) {
+        showMsg($("master-msg"), (await r.text()).trim() || "could not flip the master switch", false);
+        return;
+      }
+      const status = await r.json();
+      settingsRevision++;
+      renderStatus(status);
+    } catch (e) {
+      showMsg($("master-msg"), "could not flip the master switch, server unreachable", false);
+    } finally {
+      masterBtn.disabled = false;
+    }
+  });
+
   const previewImages = ["activity-avatar", "activity-img", "activity-badge"].map($);
   for (const img of previewImages) {
     img.addEventListener("error", () => { img.hidden = true; });
@@ -969,6 +1055,7 @@
       location.reload();
       return;
     }
+    renderMaster(!!d.enabled);
     setDot($("gw-dot"), d.gwState);
     setText($("gw-text"), gwText[d.gwState] || d.gwState);
     setText($("last-error"), d.lastError);
@@ -994,8 +1081,9 @@
     $("fix-jf-users").hidden = !d.jellyfinMultiUser;
     $("fix-plex-lan-art").hidden = !d.plexLANArt;
     // same ordering as the template: the test card waits for every other
-    // card to resolve so it never contradicts them
-    $("fix-test-presence").hidden = !(d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity && !fixServer && !fixJFKey && !d.jellyfinMultiUser && !d.plexLANArt);
+    // card to resolve so it never contradicts them. the master switch
+    // having been flipped off is no mystery to solve, so it stays hidden
+    $("fix-test-presence").hidden = !(d.enabled && d.linked && (d.jellyfinConfigured || d.plexConfigured) && !d.activity && !fixServer && !fixJFKey && !d.jellyfinMultiUser && !d.plexLANArt);
     $("fixes-aside").hidden = [...document.querySelectorAll(".fix-item")].every((el) => el.hidden);
   }
 

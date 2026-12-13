@@ -99,6 +99,7 @@ for Plex, use **plex → connection → sign in with plex** to discover and sele
 
 | env var | default | what it does |
 |---|---|---|
+| `ENABLED` | `1` | master switch. set to `0` to stop all presence work: no media server polling, no discord presence. the dashboard toggle controls this live |
 | `POLL_INTERVAL_SECONDS` | `5` | seconds between media server checks, minimum `1` |
 | `LISTEN_ADDR` | `:8097` | address and port the web server listens on inside the container |
 | `DATA_DIR` | `/data` | directory for saved settings and Discord tokens. the supplied Compose file mounts a volume at `/data` |

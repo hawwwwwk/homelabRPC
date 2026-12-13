@@ -68,3 +68,23 @@ func TestApplyPlaybackPriority(t *testing.T) {
 		t.Errorf("priority = %v, want the default kept for an empty setting", got)
 	}
 }
+
+// TestApplyEnabled checks the master switch: a stored false flips the config
+// off, an unset setting keeps whatever the config already has.
+func TestApplyEnabled(t *testing.T) {
+	c := &config.Config{MasterEnabled: true}
+	off := false
+	GeneralSettings{Enabled: &off}.Apply(c)
+	if c.Enabled() {
+		t.Error("masterEnabled = true, want false from the stored setting")
+	}
+	GeneralSettings{}.Apply(c)
+	if c.Enabled() {
+		t.Error("masterEnabled changed with an unset setting, want it kept")
+	}
+	on := true
+	GeneralSettings{Enabled: &on}.Apply(c)
+	if !c.Enabled() {
+		t.Error("masterEnabled = false, want true from the stored setting")
+	}
+}

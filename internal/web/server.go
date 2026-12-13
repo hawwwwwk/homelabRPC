@@ -170,7 +170,10 @@ type loginData struct {
 }
 
 type viewData struct {
-	Linked         bool   `json:"linked"`
+	Linked bool `json:"linked"`
+	// Enabled is the master switch: when off the poll loop does no presence
+	// work at all. the ui toggle reads its state back from here
+	Enabled        bool   `json:"enabled"`
 	UserName       string `json:"userName"`
 	UserAvatar     string `json:"userAvatar"`
 	GatewayUp      bool   `json:"gatewayUp"`
@@ -244,6 +247,7 @@ func (s *Server) statusData(ctx context.Context) viewData {
 		}
 	}
 	d := viewData{
+		Enabled:        s.cfg.Enabled(),
 		JellyfinOK:     s.jelly.Healthy(),
 		JellyfinURL:    s.cfg.JellyfinURL,
 		JellyfinConfig: s.cfg.JellyfinURL != "" && s.cfg.JellyfinAPIKey != "",
@@ -293,8 +297,12 @@ func (s *Server) statusData(ctx context.Context) viewData {
 	d.JfState = dotState(d.JellyfinOK, uptime)
 	d.PlexState = dotState(d.PlexOK, uptime)
 	// the preview shows whichever source wins, same merge rule as the poll
-	// loop: playing beats paused, priority breaks ties
-	np := sources.SelectByPriority(s.jelly.CurrentPlayback(ctx), s.plex.CurrentPlayback(), s.cfg.PlaybackPriorityList())
+	// loop: playing beats paused, priority breaks ties. while the master
+	// switch is off nothing is published, so the preview stays empty too
+	var np *sources.NowPlaying
+	if s.cfg.Enabled() {
+		np = sources.SelectByPriority(s.jelly.CurrentPlayback(ctx), s.plex.CurrentPlayback(), s.cfg.PlaybackPriorityList())
+	}
 	if np == nil {
 		return d
 	}
@@ -430,6 +438,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		JellyfinListeningName *string  `json:"jellyfinListeningName"`
 		PlexWatchingName      *string  `json:"plexWatchingName"`
 		PlexListeningName     *string  `json:"plexListeningName"`
+		Enabled               *bool    `json:"enabled"`
 		ShowProgress          *bool    `json:"showProgress"`
 		ShowPaused            *bool    `json:"showPaused"`
 		WatchDetailsFormat    *string  `json:"watchDetailsFormat"`
@@ -476,6 +485,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	// toggles use pointer semantics instead: an included field sets them
 	// as-is (false is a valid value), an omitted one keeps the stored setting
+	if req.Enabled != nil {
+		merged.General.Enabled = req.Enabled
+	}
 	if req.ShowProgress != nil {
 		merged.General.ShowProgress = req.ShowProgress
 	}
@@ -578,6 +590,15 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.PlaybackPriority != nil {
 		s.cfg.SetPlaybackPriority(req.PlaybackPriority)
+	}
+	if req.Enabled != nil {
+		s.cfg.SetEnabled(*req.Enabled)
+		// flipping the switch off clears the presence right away instead of
+		// waiting for the next poll tick. the gateway skips duplicate
+		// updates, so the poll loop repeating the clear is cheap
+		if !*req.Enabled {
+			s.gw.SetActivity(nil)
+		}
 	}
 	if req.ArtPreference != "" {
 		// validated above so this cannot fail. applied only after the write

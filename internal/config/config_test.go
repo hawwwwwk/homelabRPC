@@ -298,3 +298,25 @@ func TestDashboardPasswordMissingFileIsRejected(t *testing.T) {
 		t.Error("a missing secret file should fail")
 	}
 }
+
+func TestDefaultMasterSwitchShipsOn(t *testing.T) {
+	t.Setenv("ENABLED", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Enabled() {
+		t.Error("master switch = off, want the shipped default on")
+	}
+}
+
+func TestEnvDisablesMasterSwitch(t *testing.T) {
+	t.Setenv("ENABLED", "0")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Enabled() {
+		t.Error("master switch = on, want off from ENABLED=0")
+	}
+}
