@@ -86,6 +86,7 @@ for Plex, use **plex → connection → sign in with plex** to discover and sele
 | `SHOW_PROGRESS` | `1` | include playback timestamps and progress in the presence |
 | `SHOW_PAUSED` | `1` | keep presence visible while paused. set to `0` to clear it |
 | `BADGE_MODE` | `pause` | cover badge: `off`, `logo`, `pause`, or `playpause` |
+| `PRESENCE_STATUS` | `online` | status published with the activity: `online`, `dnd`, or `idle`. discord requires one on every update, so the dashboard lets you pick it live |
 | `PAUSE_ICON_URL` | repo pause icon | public URL for the paused badge |
 | `PLAY_ICON_URL` | repo play icon | public URL for the playing badge in `playpause` mode |
 | `JELLYFIN_ICON_URL` | repo Jellyfin icon | public URL for the Jellyfin logo badge |

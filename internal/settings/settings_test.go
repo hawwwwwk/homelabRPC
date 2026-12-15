@@ -48,6 +48,22 @@ func TestApplyPlexNoURLs(t *testing.T) {
 	}
 }
 
+// TestApplyPresenceStatus checks the pointer semantics: a stored status wins,
+// an unset setting keeps whatever the config already has.
+func TestApplyPresenceStatus(t *testing.T) {
+	c := &config.Config{}
+	c.SetPresenceStatus("online")
+	GeneralSettings{}.Apply(c)
+	if got := c.PresenceStatus(); got != "online" {
+		t.Errorf("status = %q, want the unset setting to keep online", got)
+	}
+	dnd := "dnd"
+	GeneralSettings{PresenceStatus: &dnd}.Apply(c)
+	if got := c.PresenceStatus(); got != "dnd" {
+		t.Errorf("status = %q, want dnd from the stored setting", got)
+	}
+}
+
 // TestApplyPlaybackPriority checks the stored order wins over the config and
 // an empty list keeps whatever the config already has.
 func TestApplyPlaybackPriority(t *testing.T) {
