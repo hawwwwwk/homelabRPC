@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: publish-${{ github.ref }}
@@ -80,3 +80,27 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: docker push "ethxn/homelabrpc:$VERSION"
+
+      - name: check if version tag already exists on github
+        id: gittagcheck
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if git ls-remote --tags origin "refs/tags/v$VERSION" | grep -q .; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # same once-per-version rule as the docker tag: github marks the newest
+      # non-prerelease release as latest, so this is also what pins the
+      # version. notes are auto-generated from the merged prs and commits.
+      - name: tag and release
+        if: steps.gittagcheck.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git tag "v$VERSION"
+          git push origin "refs/tags/v$VERSION"
+          gh release create "v$VERSION" --title "v$VERSION" --generate-notes
