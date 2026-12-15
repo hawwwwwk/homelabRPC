@@ -29,7 +29,7 @@ const (
 
 // Version is the shipped client version, shown in the web ui. Bumped only
 // on branch merges or major changes, not every commit.
-const Version = "0.5.0"
+const Version = "0.6.0"
 
 // Shipped defaults for the general settings. The web UI offers a
 // reset-to-default button for each of these, so they are exported and served
