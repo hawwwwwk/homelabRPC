@@ -83,10 +83,18 @@ func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *s
 	if err != nil {
 		panic(err)
 	}
+	// sessions persist in the data dir so restarts keep the browser logged
+	// in; if the dir is unusable the dashboard still works, it just forgets
+	// logins on restart
+	authMgr, err := auth.NewWithFile(cfg.DashboardPassword, cfg.DataDir)
+	if err != nil {
+		log.Warn("dashboard sessions will not survive restarts", "error", err)
+		authMgr = auth.New(cfg.DashboardPassword)
+	}
 	return &Server{
 		cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log,
 		indexTmpl: indexTmpl, loginTmpl: loginTmpl,
-		auth:          auth.New(cfg.DashboardPassword),
+		auth:          authMgr,
 		discordLogins: make(map[string]discordLogin), sign: &plexSignIn{}, startedAt: time.Now(),
 		device: deviceClient(oauth),
 	}
