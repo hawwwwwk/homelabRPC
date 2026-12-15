@@ -26,7 +26,7 @@ import (
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 )
 
-//go:embed index.html login.html assets/7.css
+//go:embed index.html login.html assets
 var pages embed.FS
 
 type Server struct {
@@ -123,7 +123,9 @@ func (s *Server) SetDeviceAuth(c deviceAuthClient) { s.device = c }
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// the public allowlist, and only these:
-	//   - the login page and its stylesheet, obviously
+	//   - the login page and the /assets tree: the stylesheets and the
+	//     dashboard scripts. none of it carries secrets, the csrf token is
+	//     injected into the protected html only
 	//   - the dashboard logout, which only clears a session cookie
 	//   - the artwork endpoints: discord fetches them unauthenticated when
 	//     rendering the presence card (see handleArt / handlePlexArt)
@@ -136,8 +138,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("POST /login", s.handleDashboardLogin)
 	mux.HandleFunc("POST /logout", s.handleDashboardLogout)
-	mux.HandleFunc("GET /assets/7.css", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, pages, "assets/7.css")
+	mux.HandleFunc("GET /assets/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		// pin the mime types we serve instead of relying on extension
+		// sniffing: browsers refuse to execute scripts delivered as
+		// anything but a javascript content type
+		p := r.PathValue("path")
+		switch {
+		case strings.HasSuffix(p, ".css"):
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		case strings.HasSuffix(p, ".js"):
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		}
+		http.ServeFileFS(w, r, pages, "assets/"+p)
 	})
 	mux.HandleFunc("GET /auth/discord/callback", s.handleCallback)
 	mux.HandleFunc("GET /art/{id}", s.handleArt)
