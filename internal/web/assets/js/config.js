@@ -41,6 +41,8 @@
     updateArtHint();
     $("cfg-jf-hover").value = c.listenHover || "off";
     $("cfg-jf-badge").value = c.badgeMode || "pause";
+    presenceStatusApplied = c.presenceStatus || defaults.presenceStatus || "online";
+    $("cfg-presence-status").value = presenceStatusApplied;
     $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
   }
   // playback priority: a drag-to-reorder list. the four categories are fixed,

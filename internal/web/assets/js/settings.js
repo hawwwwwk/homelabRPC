@@ -70,6 +70,36 @@
     showPaused: $("cfg-jf-show-paused").checked,
     badgeMode: $("cfg-jf-badge").value,
   }));
+  // the status picker sits under the live preview and applies on change:
+  // one control, no save button. on failure it snaps back to the value the
+  // server actually has so the ui never lies about what's published
+  let presenceStatusApplied = "online";
+  $("cfg-presence-status").addEventListener("change", () => {
+    const msg = $("presence-status-msg");
+    const sel = $("cfg-presence-status");
+    queuedSettingsSave = queuedSettingsSave.then(async () => {
+      try {
+        const r = await fetch("/api/settings", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({presenceStatus: sel.value}),
+        });
+        if (!r.ok) {
+          showMsg(msg, await r.text(), false);
+          sel.value = presenceStatusApplied;
+          return;
+        }
+        const status = await r.json();
+        settingsRevision++;
+        renderStatus(status);
+        presenceStatusApplied = sel.value;
+        showMsg(msg, "saved!", true);
+      } catch (e) {
+        showMsg(msg, "could not save, server unreachable", false);
+        sel.value = presenceStatusApplied;
+      }
+    });
+  });
 
   // saving general-level config restarts the server. poll until it's back
   async function waitRestart(msgEl) {

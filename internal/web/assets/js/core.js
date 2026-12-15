@@ -40,7 +40,7 @@
     el.classList.toggle("warn", state === "warn");
     el.classList.toggle("bad", state === "bad");
   };
-  const gwText = {ok: "gateway connected", warn: "gateway starting up...", bad: "gateway offline"};
+  const gwText = {ok: "gateway connected", warn: "gateway starting up...", idle: "gateway idle, nothing playing", bad: "gateway offline"};
   const jfText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
   const plexText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
 

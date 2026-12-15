@@ -65,6 +65,12 @@
     background: radial-gradient(circle at 35% 30%, #ffb8b8, #cf4046 55%, #8a1c22);
     box-shadow: 0 0 7px 1px rgba(207, 64, 70, .5), inset 0 1px 1px rgba(255, 255, 255, .5);
   }
+  /* idle: connected on purpose to nothing, because there is no activity to
+     publish. a plain grey orb, not an alarm color */
+  .idle {
+    background: radial-gradient(circle at 35% 30%, #ececec, #9c9c9c 55%, #5a5a5a);
+    box-shadow: 0 0 5px 1px rgba(156, 156, 156, .35), inset 0 1px 1px rgba(255, 255, 255, .5);
+  }
   .discord-preview {
     --discord-card: #242429;
     --discord-muted: #b5bac1;
@@ -256,7 +262,7 @@
   .fmt-legend .legend-title { font-weight: bold; margin-bottom: .2rem; }
   .legend-row { display: flex; gap: .4rem; align-items: baseline; margin: .12rem 0; }
   .legend-row code { flex: none; min-width: 7em; }
-  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg, #prio-msg { text-align: center; margin-top: .5rem; }
+  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg, #prio-msg, #presence-status-msg { text-align: center; margin-top: .5rem; }
   /* 7.css hides the real checkbox and paints the box on input+label; keep
      that pairing but stop .field label from forcing it to a block */
   .field input[type="checkbox"] + label { display: inline-flex; margin-bottom: 0; }
