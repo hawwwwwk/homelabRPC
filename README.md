@@ -86,6 +86,7 @@ for Plex, use **plex → connection → sign in with plex** to discover and sele
 | `SHOW_PROGRESS` | `1` | include playback timestamps and progress in the presence |
 | `SHOW_PAUSED` | `1` | keep presence visible while paused. set to `0` to clear it |
 | `BADGE_MODE` | `pause` | cover badge: `off`, `logo`, `pause`, or `playpause` |
+| `PRESENCE_STATUS` | `online` | status published with the activity: `online`, `dnd`, or `idle`. discord requires one on every update, so the dashboard lets you pick it live |
 | `PAUSE_ICON_URL` | repo pause icon | public URL for the paused badge |
 | `PLAY_ICON_URL` | repo play icon | public URL for the playing badge in `playpause` mode |
 | `JELLYFIN_ICON_URL` | repo Jellyfin icon | public URL for the Jellyfin logo badge |
@@ -130,17 +131,17 @@ secrets:
 
 what turns on with a password:
 
-- a login page at `/login` matching the dashboard. sessions last 7 days and slide forward while you keep using them
+- a login page at `/login` matching the dashboard. sessions last 7 days and slide forward while you keep using them, and they're stored in `/data/sessions.json` so restarting the container does not kick you back to the login page
 - the session cookie is httponly and samesite lax, and gets the secure flag when the request arrives over https, either directly or through a reverse proxy sending `X-Forwarded-Proto: https`
 - csrf protection on every mutating request, so a foreign page can't drive your session
 - login rate limiting: 5 wrong guesses per ip per 10 minutes
 - the artwork endpoints and the discord oauth callback stay public, because discord has to fetch those unauthenticated
 
-the password only comes from the environment or the secret file, never from settings.json, and it's never logged or echoed back to the browser. changing it means restarting the container.
+the password only comes from the environment or the secret file, never from settings.json, and it's never logged or echoed back to the browser. changing it means restarting the container, and it also drops every stored session, so browsers have to sign in again.
 
 ## caveats
 
-- tokens in `/data/tokens.json` are sensitive. the volume is local to your server.
+- tokens in `/data/tokens.json` and sessions in `/data/sessions.json` are sensitive. the volume is local to your server.
 - with dashboard auth disabled (the default) the whole dashboard is open to anyone who can reach the port. set `AUTH_PASSWORD` or `AUTH_PASSWORD_FILE` if that's not what you want.
 
 ## project layout

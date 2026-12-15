@@ -50,6 +50,9 @@ type GeneralSettings struct {
 	ListenArt           *string `json:"listen_art,omitempty"`
 	ListenHover         *string `json:"listen_hover,omitempty"`
 	BadgeMode           *string `json:"badge_mode,omitempty"`
+	// pointer for the same reason: "online" is a valid status, so nil has to
+	// mean "not set" instead of reusing the empty string
+	PresenceStatus *string `json:"presence_status,omitempty"`
 	// pointer for the same reason: "off" is a valid backend, so nil has to
 	// mean "not set" instead of reusing the empty string
 	ArtRelay *string `json:"art_relay,omitempty"`
@@ -142,6 +145,9 @@ func (g GeneralSettings) Apply(c *config.Config) {
 	}
 	if g.BadgeMode != nil {
 		c.Badge = *g.BadgeMode
+	}
+	if g.PresenceStatus != nil {
+		c.SetPresenceStatus(*g.PresenceStatus)
 	}
 	if g.ArtRelay != nil {
 		c.ArtRelay = *g.ArtRelay

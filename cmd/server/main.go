@@ -54,6 +54,9 @@ func main() {
 
 	oauth := discord.NewOAuth(cfg, store, log)
 	gw := discord.NewGateway(oauth, cfg.DiscordClientID, cfg.Debug, log)
+	// settings.json may override the env default; push the resolved choice
+	// into the gateway before the run loop starts
+	gw.SetStatus(cfg.PresenceStatus())
 	jelly := sources.NewJellyfin(cfg, log)
 	plex := sources.NewPlex(cfg, log)
 

@@ -1,9 +1,10 @@
 // Package auth implements the optional single-admin dashboard login: a
 // password checked in constant time, server-side sessions carried by an
 // httponly cookie, per-session csrf tokens and a small per-ip login rate
-// limiter. everything lives in memory: sessions die with the process, which
-// is fine for a single-admin homelab dashboard and keeps the image free of
-// any database.
+// limiter. sessions are kept on disk in the data dir so a restart (container
+// update, crash, reboot) does not kick the browser back to the login page;
+// the login rate limiter stays in memory, so a restart also resets the
+// brute-force counter, which is an acceptable trade for a homelab.
 package auth
 
 import (
@@ -11,8 +12,12 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +38,13 @@ const (
 	// addresses cannot grow it without bound. past the cap the whole map is
 	// reset, which only ever loosens the limiter, never the session check.
 	maxLoginBuckets = 4096
+	// sessionsFile holds the persisted sessions inside the data dir.
+	sessionsFile = "sessions.json"
+	// persistThrottle bounds how often a sliding expiry is rewritten to
+	// disk. the dashboard polls every few seconds and every poll slides the
+	// session, but rewriting the file that often is pointless: at most an
+	// hour of expiry is lost if the process dies between two writes.
+	persistThrottle = time.Hour
 )
 
 const (
@@ -45,9 +57,17 @@ const (
 // Session is one logged-in dashboard session.
 type Session struct {
 	// CSRF is the per-session token mutating requests must present.
-	CSRF string
+	CSRF string `json:"csrf"`
 	// ExpiresAt slides forward on every authenticated request.
-	ExpiresAt time.Time
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// sessionFile is the on-disk shape of the session map. password records the
+// hash the sessions were minted under: change the dashboard password and the
+// old sessions are dropped instead of outliving it.
+type sessionFile struct {
+	Password string             `json:"password"`
+	Sessions map[string]Session `json:"sessions"`
 }
 
 type loginBucket struct {
@@ -56,7 +76,8 @@ type loginBucket struct {
 }
 
 // Manager holds the password hash, the live sessions and the login rate
-// limiter. a zero-value manager is not usable; build one with New.
+// limiter. a zero-value manager is not usable; build one with New or
+// NewWithFile.
 type Manager struct {
 	enabled  bool
 	password [sha256.Size]byte // sha256 of the configured password
@@ -65,12 +86,18 @@ type Manager struct {
 	sessions map[string]Session
 	logins   map[string]loginBucket
 
+	// sessPath, when set, keeps the session map on disk so restarts do not
+	// end every login. lastPersist throttles the sliding writes.
+	sessPath    string
+	lastPersist time.Time
+
 	// now is swappable in tests.
 	now func() time.Time
 }
 
 // New builds a manager for the given password. an empty password disables
 // auth entirely: Enabled reports false and Require lets everything through.
+// sessions live in memory only; see NewWithFile for persistence.
 func New(password string) *Manager {
 	m := &Manager{
 		sessions: map[string]Session{},
@@ -82,6 +109,33 @@ func New(password string) *Manager {
 		m.password = sha256.Sum256([]byte(password))
 	}
 	return m
+}
+
+// NewWithFile builds a manager whose sessions are stored in
+// dir/sessions.json, so a restart does not kick the browser back to the
+// login page. an empty password or dir keeps the plain in-memory behaviour:
+// nothing worth protecting, or nowhere to put it. a corrupt or unreadable
+// session file is not fatal: the manager starts empty and rewrites it on the
+// next change.
+func NewWithFile(password, dir string) (*Manager, error) {
+	if password == "" || dir == "" {
+		return New(password), nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	m := New(password)
+	m.sessPath = filepath.Join(dir, sessionsFile)
+	if data, err := os.ReadFile(m.sessPath); err == nil {
+		var f sessionFile
+		// the password hash pins the file to this password: rotating it
+		// invalidates every session minted under the old one
+		if json.Unmarshal(data, &f) == nil &&
+			f.Password == hex.EncodeToString(m.password[:]) && f.Sessions != nil {
+			m.sessions = f.Sessions
+		}
+	}
+	return m, nil
 }
 
 // Enabled reports whether the dashboard requires a login.
@@ -119,6 +173,7 @@ func (m *Manager) NewSession(w http.ResponseWriter, r *http.Request) {
 		CSRF:      base64.RawURLEncoding.EncodeToString(csrfRaw[:]),
 		ExpiresAt: now.Add(SessionTTL),
 	}
+	m.persistLocked(now)
 	m.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
@@ -152,6 +207,11 @@ func (m *Manager) Session(r *http.Request) (Session, bool) {
 	}
 	sess.ExpiresAt = now.Add(SessionTTL)
 	m.sessions[cookie.Value] = sess
+	// the slide only hits disk now and then, the dashboard polls far more
+	// often than the expiry needs refreshing
+	if now.Sub(m.lastPersist) >= persistThrottle {
+		m.persistLocked(now)
+	}
 	return sess, true
 }
 
@@ -160,6 +220,7 @@ func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(CookieName); err == nil {
 		m.mu.Lock()
 		delete(m.sessions, cookie.Value)
+		m.persistLocked(m.now())
 		m.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -224,6 +285,28 @@ func (m *Manager) pruneLocked(now time.Time) {
 		if !now.Before(b.windowEnd) {
 			delete(m.logins, ip)
 		}
+	}
+}
+
+// persistLocked rewrites the session file with the current map, pruning first
+// so expired sessions do not pile up on disk. callers hold m. a failed write
+// leaves the in-memory map authoritative and retries on the next change: the
+// dashboard keeps working, it just stops remembering across restarts until
+// the disk cooperates.
+func (m *Manager) persistLocked(now time.Time) {
+	if m.sessPath == "" {
+		return
+	}
+	m.pruneLocked(now)
+	data, err := json.MarshalIndent(sessionFile{
+		Password: hex.EncodeToString(m.password[:]),
+		Sessions: m.sessions,
+	}, "", "  ")
+	if err != nil {
+		return
+	}
+	if os.WriteFile(m.sessPath, data, 0o600) == nil {
+		m.lastPersist = now
 	}
 }
 

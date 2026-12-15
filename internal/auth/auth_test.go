@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -328,5 +330,114 @@ func TestClientIP(t *testing.T) {
 	r2.Header.Set("X-Forwarded-For", "  ")
 	if got := ClientIP(r2); got != "192.0.2.30" {
 		t.Errorf("ClientIP = %q, want the connection address when the header is blank", got)
+	}
+}
+
+// newPersistedManager builds a disk-backed manager sharing the given clock,
+// standing in for a process restart against the same data dir.
+func newPersistedManager(t *testing.T, password, dir string, clock *fakeClock) *Manager {
+	t.Helper()
+	m, err := NewWithFile(password, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.now = clock.Now
+	return m
+}
+
+func TestSessionsSurviveRestart(t *testing.T) {
+	dir := t.TempDir()
+	clock := &fakeClock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+
+	m := newPersistedManager(t, "pw", dir, clock)
+	cookie := login(t, m)
+	first, ok := m.Session(req(http.MethodGet, "/", "192.0.2.10", cookie))
+	if !ok {
+		t.Fatal("session cookie not accepted")
+	}
+	if _, err := os.Stat(filepath.Join(dir, sessionsFile)); err != nil {
+		t.Fatalf("sessions file not written: %v", err)
+	}
+
+	// a restart against the same dir keeps the session, csrf included
+	m2 := newPersistedManager(t, "pw", dir, clock)
+	sess, ok := m2.Session(req(http.MethodGet, "/", "192.0.2.10", cookie))
+	if !ok {
+		t.Fatal("session did not survive the restart")
+	}
+	if sess.CSRF != first.CSRF {
+		t.Errorf("csrf after restart = %q, want %q", sess.CSRF, first.CSRF)
+	}
+
+	// one hour before the original expiry the session slides forward; a day
+	// past that expiry a fresh manager must still accept it, which only
+	// works if the slid expiry made it to disk
+	clock.Advance(SessionTTL - time.Hour)
+	if _, ok := m2.Session(req(http.MethodGet, "/", "192.0.2.10", cookie)); !ok {
+		t.Fatal("session expired an hour early")
+	}
+	clock.Advance(25 * time.Hour)
+	m3 := newPersistedManager(t, "pw", dir, clock)
+	if _, ok := m3.Session(req(http.MethodGet, "/", "192.0.2.10", cookie)); !ok {
+		t.Error("slid session did not survive the restart")
+	}
+
+	// signing out sticks across restarts too
+	m3.Logout(httptest.NewRecorder(), req(http.MethodPost, "/logout", "192.0.2.10", cookie))
+	m4 := newPersistedManager(t, "pw", dir, clock)
+	if _, ok := m4.Session(req(http.MethodGet, "/", "192.0.2.10", cookie)); ok {
+		t.Error("logged out session survived the restart")
+	}
+}
+
+func TestSessionFilePinnedToPassword(t *testing.T) {
+	dir := t.TempDir()
+	clock := &fakeClock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+
+	m := newPersistedManager(t, "pw", dir, clock)
+	cookie := login(t, m)
+
+	// rotating the password drops every session minted under the old one
+	m2 := newPersistedManager(t, "new pw", dir, clock)
+	if _, ok := m2.Session(req(http.MethodGet, "/", "192.0.2.10", cookie)); ok {
+		t.Error("session survived a password change")
+	}
+	// the old password still accepts it: the rotation only cleared the
+	// sessions loaded under the mismatching hash, not the file
+	m3 := newPersistedManager(t, "pw", dir, clock)
+	if _, ok := m3.Session(req(http.MethodGet, "/", "192.0.2.10", cookie)); !ok {
+		t.Error("session rejected under the unchanged password")
+	}
+}
+
+func TestCorruptSessionFileStartsFresh(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, sessionsFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clock := &fakeClock{t: time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)}
+	m := newPersistedManager(t, "pw", dir, clock)
+	if !m.Enabled() {
+		t.Error("corrupt session file disabled auth")
+	}
+	cookie := login(t, m)
+	if _, ok := m.Session(req(http.MethodGet, "/", "192.0.2.10", cookie)); !ok {
+		t.Error("fresh session rejected after a corrupt file")
+	}
+}
+
+func TestNewWithFileInMemoryFallbacks(t *testing.T) {
+	// no password or no dir: nothing to persist, nothing to protect
+	for _, tc := range []struct{ password, dir string }{
+		{"", t.TempDir()},
+		{"pw", ""},
+	} {
+		m, err := NewWithFile(tc.password, tc.dir)
+		if err != nil {
+			t.Fatalf("NewWithFile(%q, %q) error: %v", tc.password, tc.dir, err)
+		}
+		if m.sessPath != "" {
+			t.Errorf("NewWithFile(%q, %q) should stay in memory", tc.password, tc.dir)
+		}
 	}
 }

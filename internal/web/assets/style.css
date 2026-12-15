@@ -1,0 +1,371 @@
+  body {
+    background: #dceaf5;
+    margin: 0;
+    padding: clamp(1rem, 5vw, 3rem) 1rem;
+  }
+  /* two-column layout: the main window plus the please-fix aside on the
+     right, stacking below it on narrow screens. main does not grow, so
+     justify-content centers it whether the aside sits beside it or is
+     hidden and out of the layout */
+  .page {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1.25rem;
+    max-width: 840px;
+    margin: 0 auto;
+  }
+  main {
+    flex: 0 1 560px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  aside.fixes { flex: 0 0 240px; }
+  @media (max-width: 860px) {
+    /* column mode: the cross axis is horizontal, so stretch would fight
+       the max-widths; center the items and let them size themselves */
+    .page { flex-direction: column; align-items: center; }
+    main { flex-basis: auto; width: 100%; max-width: 560px; }
+    aside.fixes { flex-basis: auto; width: 100%; max-width: 560px; }
+  }
+  .title-bar-text {
+    margin: 0;
+    font-size: 1em;
+    font-weight: normal;
+  }
+  fieldset { min-inline-size: 0; }
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .75rem;
+  }
+  .row button { white-space: nowrap; }
+  /* status orbs: the same glowing orb family as the master switch led, so
+     every indicator on the page reads as the same kind of light. the ok
+     state reuses the led's green exactly; warn and bad get the matching
+     amber and red orbs */
+  .dot {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    margin-right: .35rem;
+    vertical-align: middle;
+  }
+  .ok {
+    background: radial-gradient(circle at 35% 30%, #d6ffd6, #46c046 55%, #1e8a1e);
+    box-shadow: 0 0 7px 1px rgba(70, 192, 70, .55), inset 0 1px 1px rgba(255, 255, 255, .6);
+  }
+  .warn {
+    background: radial-gradient(circle at 35% 30%, #ffe9a8, #d99a26 55%, #9c6a10);
+    box-shadow: 0 0 7px 1px rgba(217, 154, 38, .5), inset 0 1px 1px rgba(255, 255, 255, .55);
+  }
+  .bad {
+    background: radial-gradient(circle at 35% 30%, #ffb8b8, #cf4046 55%, #8a1c22);
+    box-shadow: 0 0 7px 1px rgba(207, 64, 70, .5), inset 0 1px 1px rgba(255, 255, 255, .5);
+  }
+  /* idle: connected on purpose to nothing, because there is no activity to
+     publish. a plain grey orb, not an alarm color */
+  .idle {
+    background: radial-gradient(circle at 35% 30%, #ececec, #9c9c9c 55%, #5a5a5a);
+    box-shadow: 0 0 5px 1px rgba(156, 156, 156, .35), inset 0 1px 1px rgba(255, 255, 255, .5);
+  }
+  .discord-preview {
+    --discord-card: #242429;
+    --discord-muted: #b5bac1;
+    --discord-online: #40a258;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 368px;
+    margin: 0 auto;
+    padding: 12px;
+    border: 1px solid #111114;
+    border-radius: 12px;
+    background: #1a1a1e;
+    color: #f2f3f5;
+    font: 14px/1.3 "gg sans", "Segoe UI", sans-serif;
+  }
+  .discord-preview [hidden] { display: none; }
+  .discord-member {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 6px 8px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    background: var(--discord-card);
+  }
+  .discord-avatar {
+    position: relative;
+    flex: 0 0 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: #5865f2;
+  }
+  .discord-avatar img { display: block; width: 100%; height: 100%; border-radius: inherit; }
+  .discord-online {
+    position: absolute;
+    bottom: -2px;
+    right: -2px;
+    box-sizing: content-box;
+    width: 8px;
+    height: 8px;
+    border: 3px solid var(--discord-card);
+    border-radius: 50%;
+    background: var(--discord-online);
+  }
+  .discord-member-name { font-size: 15px; font-weight: 600; }
+  .discord-member-status {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--discord-muted);
+    font-size: 13px;
+  }
+  .discord-member-status svg { flex: none; color: var(--discord-online); }
+  .discord-card {
+    padding: 10px;
+    border: 1px solid #303037;
+    border-radius: 10px;
+    background: var(--discord-card);
+  }
+  .discord-card-heading { margin-bottom: 9px; font-weight: 600; }
+  .discord-card-body { display: flex; align-items: center; gap: 10px; min-height: 74px; }
+  .discord-art { position: relative; flex: 0 0 auto; }
+  .discord-art:has(.discord-cover[hidden]) { display: none; }
+  .discord-cover { display: block; width: 74px; height: 74px; border-radius: 8px; object-fit: cover; }
+  #activity-badge {
+    position: absolute;
+    right: -4px;
+    bottom: -4px;
+    width: 22px;
+    height: 22px;
+    border: 2px solid var(--discord-card);
+    border-radius: 50%;
+    background: var(--discord-card);
+    object-fit: cover;
+  }
+  .discord-lines { flex: 1; min-width: 0; }
+  .discord-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .discord-details { font-size: 16px; font-weight: 700; }
+  .discord-state, .discord-third, .discord-empty { color: var(--discord-muted); }
+  .discord-third { font-size: 13px; }
+  .discord-time {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font: 13px/1.25 ui-monospace, Consolas, monospace;
+    white-space: nowrap;
+  }
+  .discord-time-label { color: var(--discord-muted); font: 12px "Segoe UI", sans-serif; }
+  .discord-track {
+    flex: 1;
+    height: 3px;
+    margin: 0;
+    border: 0;
+    border-radius: 4px;
+    box-shadow: none;
+    background: #414148;
+  }
+  .discord-track .discord-fill {
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    box-shadow: none;
+    background: #f2f3f5;
+  }
+  .discord-empty { padding: 9px 10px; border-radius: 8px; background: var(--discord-card); }
+  .version { font-size: .85em; color: #555; white-space: nowrap; }
+  /* status bar: version pinned to the far left, sign out to the far right.
+     both live inside the one continuous bar: 7.css gives .status-bar-field
+     flex-grow and a right border, which would split them into separate
+     cells, so both are neutralized here */
+  .status-bar .version { flex: 0 0 auto; border-right: 0; }
+  .status-bar .signout { flex: 0 0 auto; border-right: 0; margin: 0 0 0 auto; }
+  .status-bar .signout button { padding: .1rem .5rem; font-size: .9em; }
+  .error-message { color: #a4262c; }
+  .saved-message { color: #28743c; }
+  fieldset.jf summary { font-weight: bold; }
+  /* full-width bars so the whole row is clickable, not just the text */
+  details > summary {
+    display: block;
+    box-sizing: border-box;
+    padding: .25rem .4rem .25rem 1.1em;
+    background: #e2e2e2;
+    border-radius: 2px;
+  }
+  /* little breathing room between stacked sections (nested details live
+     inside a .has-space wrapper, not directly under the parent details) */
+  details details { margin-top: .6rem; }
+  /* 7.css parks the triangle outside an inline summary; bring it inside */
+  details > summary::before { right: auto; left: .2em; }
+  details > summary:hover { background: #d8d8d8; }
+  .field { display: block; margin: .25rem 0; text-align: right; }
+  .field label { display: block; margin-bottom: .25rem; text-align: left; }
+  .save-row { text-align: center; margin-top: .5rem; }
+  #art-msg { text-align: center; }
+  .art-preview { text-align: left; margin-top: .35rem; }
+  /* fields whose controls should hug the left edge instead of the default right */
+  .field-left { text-align: left; }
+  .art-preview img {
+    max-width: 160px;
+    max-height: 160px;
+    width: auto;
+    height: auto;
+    display: block;
+  }
+  /* the preview shows the 1x1 crop discord renders: a clear square in the
+     middle with everything around it dimmed. js sizes the window to the
+     square side; the fat border is the dim, clipped by the frame */
+  .crop-frame { position: relative; display: inline-block; overflow: hidden; line-height: 0; }
+  .crop-window {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    border: 200px solid rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
+  .preview-note { margin-top: .25rem; font-size: .85em; }
+  fieldset.general summary { font-weight: bold; }
+  .field { margin-bottom: .5rem; }
+  .field label { display: block; }
+  .field input { width: 100%; box-sizing: border-box; }
+  .field-row { display: flex; gap: .4rem; align-items: stretch; }
+  .field-row input { flex: 1; }
+  .reset-btn {
+    aspect-ratio: 1 / 1;
+    height: 23px; /* match 7.css input height */
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    box-shadow: none;
+    min-width: 0; /* kill 7.css min-width: 75px */
+    min-height: 0;
+    color: #333;
+    cursor: pointer;
+    line-height: 0;
+  }
+  .reset-btn::before, .reset-btn::after { display: none; } /* no 7.css overlay */
+  .reset-btn:hover { color: #000; }
+  .hint { font-size: .85em; color: #555; text-align: left; }
+  /* format fields: inputs on the left, placeholder legend on the right */
+  .fmt-cols { display: flex; gap: .8rem; align-items: flex-start; }
+  .fmt-main { flex: 1; min-width: 0; }
+  .fmt-legend { flex: 0 0 40%; font-size: .85em; color: #444; }
+  .fmt-legend .legend-title { font-weight: bold; margin-bottom: .2rem; }
+  .legend-row { display: flex; gap: .4rem; align-items: baseline; margin: .12rem 0; }
+  .legend-row code { flex: none; min-width: 7em; }
+  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg, #prio-msg, #presence-status-msg { text-align: center; margin-top: .5rem; }
+  /* 7.css hides the real checkbox and paints the box on input+label; keep
+     that pairing but stop .field label from forcing it to a block */
+  .field input[type="checkbox"] + label { display: inline-flex; margin-bottom: 0; }
+  /* toggle rows: label text left, win7 checkbox box right. the box/checkmark
+     are painted by 7.css on the (empty) label, so the label must sit right
+     after the input and stay content-sized */
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+  }
+  .toggle-row .toggle-text { flex: 1; text-align: left; }
+  .toggle-row input[type="checkbox"] { position: absolute; width: 0; }
+  /* 7.css parks the checkmark at top:0 which sits ~1px low in the box */
+  .toggle-row input[type="checkbox"]:checked + label::after { top: -1px; }
+  .save-hint { text-align: center; color: #c0392b; }
+  /* small spinning circle shown while a slow request is in flight */
+  .throbber {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    margin-left: .4rem;
+    border: 2px solid #cfcfcf;
+    border-top-color: #3c7fb1;
+    border-radius: 50%;
+    vertical-align: middle;
+    animation: throbber-spin .8s linear infinite;
+  }
+  @keyframes throbber-spin { to { transform: rotate(360deg); } }
+  /* plex sign in: the server picker is a list of checkboxes, one row each */
+  #plex-server-list { text-align: left; margin: .25rem 0; }
+  #plex-server-list .server-row { display: flex; align-items: center; gap: .4rem; margin: .2rem 0; }
+  #plex-server-list .server-row input[type="checkbox"] { position: absolute; width: 0; }
+  /* same 1px checkmark nudge the toggle rows use */
+  #plex-server-list .server-row input[type="checkbox"]:checked + label::after { top: -1px; }
+  /* playback priority: drag-to-reorder rows, the :: grip is the handle */
+  #prio-list { text-align: left; margin: .25rem 0; }
+  #prio-list .prio-item {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin: .2rem 0;
+    padding: .2rem .5rem;
+    background: #e8e8e8;
+    border: 1px solid #b5b5b5;
+    border-radius: 2px;
+    cursor: grab;
+    user-select: none;
+  }
+  #prio-list .prio-item:hover { background: #dedede; }
+  #prio-list .prio-item.dragging { opacity: .5; }
+  #prio-list .prio-item .grip { font-weight: bold; letter-spacing: .15em; color: #666; }
+  /* pairing codes (plex pin, discord device code): large monospace so they
+     are easy to read out or type into the other window */
+  .plex-code {
+    font: 1.4em/1.2 ui-monospace, Consolas, monospace;
+    letter-spacing: .12em;
+    text-align: center;
+    margin: .35rem 0;
+    user-select: all;
+  }
+  /* discord device flow qr: centered, small enough to scan from a laptop.
+     display block is required, margin auto does nothing on an inline img */
+  #device-qr { display: block; margin: .5rem auto; }
+  .field select { width: 100%; box-sizing: border-box; }
+  /* please fix aside: one block per known issue, text hugs the left */
+  aside.fixes .fix-item { text-align: left; }
+  aside.fixes .fix-item p { margin: 0 0 .6rem; text-align: left; }
+  /* the main window centers its save row, the aside keeps everything left */
+  aside.fixes .save-row { text-align: left; }
+  /* brief highlight when a fix link jumps to the setting it resolves */
+  .field.flash { animation: flash-bg 2s ease-out; }
+  .field.flash input, .field.flash button { outline: 2px solid #c7831a; }
+  @keyframes flash-bg {
+    0%, 70% { background: #ffe9a8; }
+    100% { background: transparent; }
+  }
+  /* master switch: a win7-style power button. 7.css has no switch
+     component and no size variants for its buttons, so this builds on the
+     plain button styling with a taller hit area, an LED and an on/off
+     label. the off state swaps the LED to unlit grey */
+  .master-row { display: flex; align-items: center; gap: .6rem; margin-bottom: .7rem; }
+  .master-switch {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .55rem;
+    min-height: 34px;
+    padding: 0 1.2rem;
+    font-size: 1.1em;
+    font-weight: 600;
+  }
+  .master-led {
+    flex: none;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #d6ffd6, #46c046 55%, #1e8a1e);
+    box-shadow: 0 0 7px 1px rgba(70, 192, 70, .55), inset 0 1px 1px rgba(255, 255, 255, .6);
+  }
+  .master-switch.off .master-led {
+    background: radial-gradient(circle at 35% 30%, #e3e3e3, #9c9c9c 55%, #6e6e6e);
+    box-shadow: inset 0 1px 1px rgba(255, 255, 255, .5);
+  }
+  #master-msg { text-align: center; margin-bottom: .5rem; }

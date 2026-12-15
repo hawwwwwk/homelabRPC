@@ -26,7 +26,7 @@ import (
 	"github.com/hawwwwwk/homelabRPC/internal/sources"
 )
 
-//go:embed index.html login.html assets/7.css
+//go:embed index.html login.html assets
 var pages embed.FS
 
 type Server struct {
@@ -83,10 +83,18 @@ func New(cfg *config.Config, oauth *discord.OAuth, gw *discord.Gateway, jelly *s
 	if err != nil {
 		panic(err)
 	}
+	// sessions persist in the data dir so restarts keep the browser logged
+	// in; if the dir is unusable the dashboard still works, it just forgets
+	// logins on restart
+	authMgr, err := auth.NewWithFile(cfg.DashboardPassword, cfg.DataDir)
+	if err != nil {
+		log.Warn("dashboard sessions will not survive restarts", "error", err)
+		authMgr = auth.New(cfg.DashboardPassword)
+	}
 	return &Server{
 		cfg: cfg, oauth: oauth, gw: gw, jelly: jelly, plex: plex, settings: st, log: log,
 		indexTmpl: indexTmpl, loginTmpl: loginTmpl,
-		auth:          auth.New(cfg.DashboardPassword),
+		auth:          authMgr,
 		discordLogins: make(map[string]discordLogin), sign: &plexSignIn{}, startedAt: time.Now(),
 		device: deviceClient(oauth),
 	}
@@ -115,7 +123,9 @@ func (s *Server) SetDeviceAuth(c deviceAuthClient) { s.device = c }
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// the public allowlist, and only these:
-	//   - the login page and its stylesheet, obviously
+	//   - the login page and the /assets tree: the stylesheets and the
+	//     dashboard scripts. none of it carries secrets, the csrf token is
+	//     injected into the protected html only
 	//   - the dashboard logout, which only clears a session cookie
 	//   - the artwork endpoints: discord fetches them unauthenticated when
 	//     rendering the presence card (see handleArt / handlePlexArt)
@@ -128,8 +138,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.handleLoginPage)
 	mux.HandleFunc("POST /login", s.handleDashboardLogin)
 	mux.HandleFunc("POST /logout", s.handleDashboardLogout)
-	mux.HandleFunc("GET /assets/7.css", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, pages, "assets/7.css")
+	mux.HandleFunc("GET /assets/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		// pin the mime types we serve instead of relying on extension
+		// sniffing: browsers refuse to execute scripts delivered as
+		// anything but a javascript content type
+		p := r.PathValue("path")
+		switch {
+		case strings.HasSuffix(p, ".css"):
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		case strings.HasSuffix(p, ".js"):
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		}
+		http.ServeFileFS(w, r, pages, "assets/"+p)
 	})
 	mux.HandleFunc("GET /auth/discord/callback", s.handleCallback)
 	mux.HandleFunc("GET /art/{id}", s.handleArt)
@@ -220,13 +240,17 @@ type activityPreview struct {
 // "starting up" (orange) instead of genuinely broken (red).
 const startupGrace = 30 * time.Second
 
-// dotState maps a connection flag to an ok/warn/bad dot class. Within the
-// startup grace window, a not-yet-connected status is "warn" so the UI shows
-// "starting up..." instead of alarming red.
-func dotState(connected bool, uptime time.Duration) string {
+// dotState maps connection flags to a dot class. idle (nothing to publish,
+// session intentionally closed) outranks the startup grace window: that is
+// the normal state, not a failure. Within the startup grace window, a
+// not-yet-connected status is "warn" so the UI shows "starting up..."
+// instead of alarming red.
+func dotState(connected, idle bool, uptime time.Duration) string {
 	switch {
 	case connected:
 		return "ok"
+	case idle:
+		return "idle"
 	case uptime < startupGrace:
 		return "warn"
 	default:
@@ -293,9 +317,11 @@ func (s *Server) statusData(ctx context.Context) viewData {
 	d.GatewayUp = s.gw.Connected()
 	d.LastError = s.gw.LastError()
 	uptime := time.Since(s.startedAt)
-	d.GwState = dotState(d.GatewayUp, uptime)
-	d.JfState = dotState(d.JellyfinOK, uptime)
-	d.PlexState = dotState(d.PlexOK, uptime)
+	// with no activity to publish the gateway is intentionally disconnected:
+	// that is idle, not offline
+	d.GwState = dotState(d.GatewayUp, !s.gw.HasActivity(), uptime)
+	d.JfState = dotState(d.JellyfinOK, false, uptime)
+	d.PlexState = dotState(d.PlexOK, false, uptime)
 	// the preview shows whichever source wins, same merge rule as the poll
 	// loop: playing beats paused, priority breaks ties. while the master
 	// switch is off nothing is published, so the preview stays empty too
@@ -448,6 +474,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		ListenArt             *string  `json:"listenArt"`
 		ListenHover           *string  `json:"listenHover"`
 		BadgeMode             *string  `json:"badgeMode"`
+		PresenceStatus        *string  `json:"presenceStatus"`
 		PlaybackPriority      []string `json:"playbackPriority"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
@@ -529,6 +556,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		merged.General.BadgeMode = req.BadgeMode
 	}
+	if req.PresenceStatus != nil {
+		if !config.ValidPresenceStatus(*req.PresenceStatus) {
+			http.Error(w, fmt.Sprintf("unknown presence status %q", *req.PresenceStatus), http.StatusBadRequest)
+			return
+		}
+		merged.General.PresenceStatus = req.PresenceStatus
+	}
 	if req.PlaybackPriority != nil {
 		if !config.ValidPlaybackPriority(req.PlaybackPriority) {
 			http.Error(w, "playback priority must list each of the four categories exactly once", http.StatusBadRequest)
@@ -588,6 +622,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if req.BadgeMode != nil {
 		s.cfg.SetBadgeMode(*req.BadgeMode)
 	}
+	if req.PresenceStatus != nil {
+		s.cfg.SetPresenceStatus(*req.PresenceStatus)
+		// push it into the live gateway too: a session with an activity
+		// re-sends presence immediately, an idle one picks it up on the
+		// next identify
+		s.gw.SetStatus(*req.PresenceStatus)
+	}
 	if req.PlaybackPriority != nil {
 		s.cfg.SetPlaybackPriority(req.PlaybackPriority)
 	}
@@ -638,6 +679,7 @@ type configView struct {
 	ListenArt             string       `json:"listenArt"`
 	ListenHover           string       `json:"listenHover"`
 	BadgeMode             string       `json:"badgeMode"`
+	PresenceStatus        string       `json:"presenceStatus"`
 	ArtRelay              string       `json:"artRelay"`
 	PlaybackPriority      []string     `json:"playbackPriority"`
 	Defaults              defaultsview `json:"defaults"`
@@ -656,6 +698,7 @@ type defaultsview struct {
 	WatchStateFormat      string   `json:"watchStateFormat"`
 	ListenDetailsFormat   string   `json:"listenDetailsFormat"`
 	ListenStateFormat     string   `json:"listenStateFormat"`
+	PresenceStatus        string   `json:"presenceStatus"`
 	ArtRelay              string   `json:"artRelay"`
 	PlaybackPriority      []string `json:"playbackPriority"`
 }
@@ -688,6 +731,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		ListenArt:             s.cfg.ListenArtMode(),
 		ListenHover:           s.cfg.ListenHoverMode(),
 		BadgeMode:             s.cfg.BadgeMode(),
+		PresenceStatus:        s.cfg.PresenceStatus(),
 		ArtRelay:              s.cfg.ArtRelay,
 		PlaybackPriority:      s.cfg.PlaybackPriorityList(),
 		Defaults: defaultsview{
@@ -703,6 +747,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 			WatchStateFormat:      config.DefaultWatchStateFormat,
 			ListenDetailsFormat:   config.DefaultListenDetailsFormat,
 			ListenStateFormat:     config.DefaultListenStateFormat,
+			PresenceStatus:        config.DefaultPresenceStatus,
 			ArtRelay:              config.DefaultArtRelay,
 			PlaybackPriority:      config.DefaultPlaybackPriority(),
 		},
