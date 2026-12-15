@@ -159,8 +159,6 @@ internal/web/      7.css status page + oauth + device flow endpoints
 Uses [7.css](https://github.com/khang-nd/7.css) components for the ui. The stylesheet is bundled with the Go server in `internal/web/assets/7.css`.
 
 ## to-do
-- Dashboard authentication or security documentation
-- Optional idle disconnection
 - Gateway protocol stability
 - Option for extra/custom litterbox endpoint
 
