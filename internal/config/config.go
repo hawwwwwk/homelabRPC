@@ -46,6 +46,10 @@ const (
 	DefaultListenHover           = "off"
 	// the cover badge preference: "off", "logo", "pause" or "playpause"
 	DefaultBadgeMode = "pause"
+	// the presence status published alongside activity updates. discord's
+	// social-layer gateway requires a status on every update, so the rpc
+	// publishes the one the user picked instead of forcing a status
+	DefaultPresenceStatus = "online"
 	// where artwork from lan-only media servers is uploaded so discord can
 	// fetch it: "litterbox" or "off", opt-in so nothing uploads unless asked
 	DefaultArtRelay = "off"
@@ -109,6 +113,11 @@ type Config struct {
 	ShowProgress  bool   // include playback timestamps in the presence
 	ShowPaused    bool   // keep publishing presence while paused
 	Badge         string // cover badge preference: "off", "logo", "pause" or "playpause"
+	// Status is the presence status published with activity updates:
+	// "online", "dnd" or "idle". discord requires one on every
+	// update, so the dashboard lets the user pick the one that matches their
+	// real status instead of the rpc forcing online
+	Status string
 
 	// fmtMu guards the presence line templates and the listening artwork
 	// mode: the web ui rewrites them at runtime while the poll loop reads
@@ -161,6 +170,7 @@ func Load() (*Config, error) {
 		JellyfinIconURL:       env("JELLYFIN_ICON_URL", defaultJellyfinIconURL),
 		PlexIconURL:           env("PLEX_ICON_URL", defaultPlexIconURL),
 		Badge:                 env("BADGE_MODE", DefaultBadgeMode),
+		Status:                env("PRESENCE_STATUS", DefaultPresenceStatus),
 		MasterEnabled:         envBool("ENABLED", true),
 		ActivityName:          os.Getenv("ACTIVITY_NAME"),
 		JellyfinWatchingName:  env("JELLYFIN_WATCHING_NAME", DefaultJellyfinWatchingName),
@@ -319,6 +329,33 @@ func (c *Config) SetBadgeMode(mode string) {
 // ValidBadgeMode reports whether mode is one of the known cover badge modes.
 func ValidBadgeMode(mode string) bool {
 	return mode == "off" || mode == "logo" || mode == "pause" || mode == "playpause"
+}
+
+// PresenceStatus returns the presence status published with activity updates.
+// The web ui can rewrite it at runtime while the gateway reads it, so callers
+// go through here instead of touching the field.
+func (c *Config) PresenceStatus() string {
+	c.toggleMu.RLock()
+	defer c.toggleMu.RUnlock()
+	return c.Status
+}
+
+// SetPresenceStatus replaces the presence status under the config lock.
+func (c *Config) SetPresenceStatus(status string) {
+	c.toggleMu.Lock()
+	defer c.toggleMu.Unlock()
+	c.Status = status
+}
+
+// ValidPresenceStatus reports whether status is one of the statuses the
+// gateway accepts on a presence update.
+func ValidPresenceStatus(status string) bool {
+	switch status {
+	case "online", "dnd", "idle":
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidArtRelay reports whether mode is one of the known art relay backends.

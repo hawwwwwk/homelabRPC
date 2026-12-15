@@ -54,15 +54,30 @@ type frame struct {
 	D  json.RawMessage `json:"d,omitempty"`
 }
 
+// tokenSource is the slice of OAuth the gateway needs. an interface so tests
+// can hand out tokens without a linked account.
+type tokenSource interface {
+	Token(ctx context.Context) (*tokens.StoredToken, error)
+}
+
 type Gateway struct {
-	oauth    *OAuth
+	oauth    tokenSource
 	clientID string
 	log      *slog.Logger
 	debug    bool
 
-	mu      sync.Mutex // protects current, conn, and websocket writes after identify
+	mu      sync.Mutex // protects current, conn, connStop, status, and websocket writes
 	current *Activity
-	conn    *websocket.Conn
+	// status is the presence status published on every update. discord's
+	// social-layer gateway rejects op3 without one (close code 4002), so the
+	// rpc publishes the status the user picked instead of leaving it unset.
+	status string
+	conn   *websocket.Conn
+	// connStop is closed to end the live session, whether it is still
+	// handshaking or fully ready. nil when no session is armed. per session
+	// on purpose: a closed channel stays closed, so one shared channel would
+	// kill every later connection's heartbeat instantly.
+	connStop chan struct{}
 
 	wake chan struct{} // signals the Run loop to retry now
 
@@ -71,8 +86,33 @@ type Gateway struct {
 	user      atomic.Pointer[tokens.User]
 }
 
-func NewGateway(oauth *OAuth, clientID string, debug bool, log *slog.Logger) *Gateway {
-	return &Gateway{oauth: oauth, clientID: clientID, log: log, debug: debug, wake: make(chan struct{}, 1)}
+func NewGateway(oauth tokenSource, clientID string, debug bool, log *slog.Logger) *Gateway {
+	return &Gateway{
+		oauth: oauth, clientID: clientID, log: log, debug: debug,
+		// online until the config says otherwise; the dashboard and startup
+		// apply both push the real choice through SetStatus
+		status: "online",
+		wake:   make(chan struct{}, 1),
+	}
+}
+
+// SetStatus changes the presence status published with activity updates. When
+// a session is live and an activity is published, presence is re-sent so the
+// choice applies immediately. An empty status is ignored: the field is
+// required, so it never falls back to unset.
+func (g *Gateway) SetStatus(status string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if status == "" || g.status == status {
+		return
+	}
+	g.status = status
+	if g.conn != nil && g.current != nil {
+		if err := g.sendPresence(g.conn, g.current); err != nil {
+			g.log.Warn("presence send failed", "error", err)
+			g.conn.Close()
+		}
+	}
 }
 
 // Wake nudges the reconnect loop to retry immediately, e.g. right after a
@@ -84,7 +124,9 @@ func (g *Gateway) Wake() {
 	}
 }
 
-// SetActivity updates the presence. nil clears it. Duplicate updates are skipped.
+// SetActivity stores the activity to publish. nil clears it. nil also ends the
+// gateway session: publishing an empty activity list would otherwise keep the
+// RPC online with no media playing. Duplicate updates are skipped.
 func (g *Gateway) SetActivity(a *Activity) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -92,6 +134,13 @@ func (g *Gateway) SetActivity(a *Activity) {
 	oldJSON, _ := json.Marshal(g.current)
 	g.current = a
 
+	if a == nil {
+		g.closeConnectionLocked()
+		return
+	}
+	// a fresh activity may have arrived while the run loop idled: nudge it so
+	// the session starts now instead of at the next idle re-check
+	g.Wake()
 	if g.conn != nil && string(newJSON) != string(oldJSON) {
 		if err := g.sendPresence(g.conn, a); err != nil {
 			g.log.Warn("presence send failed", "error", err)
@@ -100,7 +149,32 @@ func (g *Gateway) SetActivity(a *Activity) {
 	}
 }
 
+// closeConnectionLocked ends the live session, if any: it closes the
+// per-connection stop channel and detaches the conn. Run owns the join of
+// the connection goroutines when it exits connectOnce.
+func (g *Gateway) closeConnectionLocked() {
+	if g.connStop != nil {
+		close(g.connStop)
+		g.connStop = nil
+	}
+	g.conn = nil
+	g.connected.Store(false)
+}
+
+// Connected reports a ready session, not whether a token or activity exists.
 func (g *Gateway) Connected() bool { return g.connected.Load() }
+
+// HasActivity reports whether the RPC wants to publish an activity. This lets
+// the dashboard distinguish intentional idleness from a failed connection.
+func (g *Gateway) HasActivity() bool { return g.CurrentActivity() != nil }
+
+// Shutdown closes the active session immediately, including while a connection
+// is still waiting for READY.
+func (g *Gateway) Shutdown() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.closeConnectionLocked()
+}
 
 func (g *Gateway) CurrentActivity() *Activity {
 	g.mu.Lock()
@@ -132,8 +206,21 @@ func (g *Gateway) UserAvatar(id string) string {
 
 // Run connects to the gateway and keeps presence in sync. Blocks until ctx is done.
 func (g *Gateway) Run(ctx context.Context) {
+	defer g.Shutdown()
 	backoff := time.Second
 	for ctx.Err() == nil {
+		// Idle is the normal state, not a connection failure: never identify
+		// without an activity, and wake as soon as playback starts.
+		if !g.HasActivity() {
+			g.connected.Store(false)
+			select {
+			case <-ctx.Done():
+				return
+			case <-g.wake:
+			case <-time.After(time.Second):
+			}
+			continue
+		}
 		tok, err := g.oauth.Token(ctx)
 		if err != nil {
 			g.log.Warn("token fetch failed", "error", err)
@@ -153,7 +240,16 @@ func (g *Gateway) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		g.connected.Store(false)
+		g.mu.Lock()
+		g.closeConnectionLocked()
+		stopped := g.current == nil
+		g.mu.Unlock()
+		if stopped {
+			// No activity anymore. Skip the reconnect backoff and the
+			// "connection lost" error; the next playback starts a fresh run.
+			g.setErr("")
+			continue
+		}
 
 		if errors.Is(err, errUnauthorized) {
 			g.setErr("discord token rejected, re-link your account")
@@ -186,8 +282,12 @@ func (g *Gateway) Run(ctx context.Context) {
 
 func (g *Gateway) setErr(s string) { g.lastErr.Store(s) }
 
+// gatewayAPIBase is the api root used to resolve the gateway url. tests
+// point it at a local fake.
+var gatewayAPIBase = apiBase
+
 func (g *Gateway) resolveGatewayURL(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/gateway", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, gatewayAPIBase+"/gateway", nil)
 	if err != nil {
 		return "", err
 	}
@@ -209,25 +309,39 @@ func (g *Gateway) resolveGatewayURL(ctx context.Context) (string, error) {
 }
 
 func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) error {
+	// arm the per-session stop channel before anything else: SetActivity(nil)
+	// or Shutdown closing it ends this attempt, even mid-handshake.
+	stop := make(chan struct{})
+	g.mu.Lock()
+	g.connStop = stop
+	g.mu.Unlock()
+
+	var conn *websocket.Conn
+	var hbDone chan struct{} // closed once the heartbeat writer has exited
+	defer func() {
+		g.mu.Lock()
+		g.closeConnectionLocked()
+		g.mu.Unlock()
+		if conn != nil {
+			conn.Close()
+		}
+		if hbDone != nil {
+			<-hbDone // heartbeat writer has exited before the connection is closed
+		}
+	}()
+
 	wsURL, err := g.resolveGatewayURL(ctx)
 	if err != nil {
 		return fmt.Errorf("resolve gateway: %w", err)
 	}
-	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
+	dialed, resp, err := websocket.DefaultDialer.DialContext(ctx, wsURL, nil)
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
 			return errUnauthorized
 		}
 		return fmt.Errorf("dial gateway: %w", err)
 	}
-
-	defer func() {
-		g.mu.Lock()
-		g.conn = nil
-		g.connected.Store(false)
-		g.mu.Unlock()
-		conn.Close()
-	}()
+	conn = dialed
 
 	// wait for hello
 	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -284,14 +398,17 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 		lastSeq    *int
 		missedAcks int
 	)
-	hbDone := make(chan struct{})
-	defer close(hbDone)
+	hbDone = make(chan struct{})
 	go func() {
+		defer close(hbDone)
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		for {
 			select {
 			case <-hbDone:
+				return
+			case <-stop:
+				conn.Close()
 				return
 			case <-ctx.Done():
 				conn.Close()
@@ -322,11 +439,18 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 		}
 	}()
 
-	// send current presence right after we're ready (handled in read loop)
+	// send current activity right after we're ready (handled in read loop)
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(interval * 3))
 		var f frame
 		if err := conn.ReadJSON(&f); err != nil {
+			g.mu.Lock()
+			stopped := g.connStop == nil
+			g.mu.Unlock()
+			if stopped && ctx.Err() == nil {
+				g.log.Info("gateway: presence session closed, nothing playing")
+				return nil
+			}
 			if ce, ok := err.(*websocket.CloseError); ok {
 				g.log.Warn("gateway: connection closed", "code", ce.Code, "reason", string(ce.Text))
 				if websocket.IsCloseError(err,
@@ -359,14 +483,20 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 					User tokens.User `json:"user"`
 				}
 				if len(f.D) > 0 {
-					json.Unmarshal(f.D, &readyData)
+					if err := json.Unmarshal(f.D, &readyData); err != nil {
+						return fmt.Errorf("read ready: %w", err)
+					}
 				}
 				g.mu.Lock()
+				// Activity may have ended while identifying. Do not attach
+				// a connection to a session we've already shut down.
+				if g.current == nil || g.connStop == nil {
+					g.mu.Unlock()
+					return nil
+				}
 				g.conn = conn
 				var err error
-				if g.current != nil {
-					err = g.sendPresence(conn, g.current)
-				}
+				err = g.sendPresence(conn, g.current)
 				g.mu.Unlock()
 				if err != nil {
 					return fmt.Errorf("initial presence: %w", err)
@@ -402,26 +532,33 @@ func (g *Gateway) connectOnce(ctx context.Context, tok *tokens.StoredToken) erro
 }
 
 func (g *Gateway) sendPresence(conn *websocket.Conn, a *Activity) error {
-	activities := []any{}
-	if a != nil {
-		activities = append(activities, struct {
-			*Activity
-			ApplicationID string `json:"application_id"`
-		}{Activity: a, ApplicationID: g.clientID})
+	if a == nil {
+		return nil
+	}
+	activities := []any{struct {
+		*Activity
+		ApplicationID string `json:"application_id"`
+	}{Activity: a, ApplicationID: g.clientID}}
+	status := g.status
+	if status == "" {
+		status = "online"
 	}
 	payload := map[string]any{
 		"op": 3,
 		"d": map[string]any{
 			"since":      nil,
 			"activities": activities,
-			"status":     "online",
-			"afk":        false,
+			// Discord requires a status on every presence update (missing
+			// it closes the connection with 4002), so each update carries
+			// the one the user picked from the dashboard.
+			"status": status,
+			"afk":    false,
 		},
 	}
 	if err := writeFrame(conn, payload); err != nil {
 		return err
 	}
-	if g.debug && a != nil {
+	if g.debug {
 		g.log.Debug("gateway: presence sent", "has_artwork", a.Assets != nil, "timestamps", a.Timestamps)
 	}
 	return nil

@@ -220,13 +220,17 @@ type activityPreview struct {
 // "starting up" (orange) instead of genuinely broken (red).
 const startupGrace = 30 * time.Second
 
-// dotState maps a connection flag to an ok/warn/bad dot class. Within the
-// startup grace window, a not-yet-connected status is "warn" so the UI shows
-// "starting up..." instead of alarming red.
-func dotState(connected bool, uptime time.Duration) string {
+// dotState maps connection flags to a dot class. idle (nothing to publish,
+// session intentionally closed) outranks the startup grace window: that is
+// the normal state, not a failure. Within the startup grace window, a
+// not-yet-connected status is "warn" so the UI shows "starting up..."
+// instead of alarming red.
+func dotState(connected, idle bool, uptime time.Duration) string {
 	switch {
 	case connected:
 		return "ok"
+	case idle:
+		return "idle"
 	case uptime < startupGrace:
 		return "warn"
 	default:
@@ -293,9 +297,11 @@ func (s *Server) statusData(ctx context.Context) viewData {
 	d.GatewayUp = s.gw.Connected()
 	d.LastError = s.gw.LastError()
 	uptime := time.Since(s.startedAt)
-	d.GwState = dotState(d.GatewayUp, uptime)
-	d.JfState = dotState(d.JellyfinOK, uptime)
-	d.PlexState = dotState(d.PlexOK, uptime)
+	// with no activity to publish the gateway is intentionally disconnected:
+	// that is idle, not offline
+	d.GwState = dotState(d.GatewayUp, !s.gw.HasActivity(), uptime)
+	d.JfState = dotState(d.JellyfinOK, false, uptime)
+	d.PlexState = dotState(d.PlexOK, false, uptime)
 	// the preview shows whichever source wins, same merge rule as the poll
 	// loop: playing beats paused, priority breaks ties. while the master
 	// switch is off nothing is published, so the preview stays empty too
@@ -448,6 +454,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		ListenArt             *string  `json:"listenArt"`
 		ListenHover           *string  `json:"listenHover"`
 		BadgeMode             *string  `json:"badgeMode"`
+		PresenceStatus        *string  `json:"presenceStatus"`
 		PlaybackPriority      []string `json:"playbackPriority"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&req); err != nil {
@@ -529,6 +536,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		merged.General.BadgeMode = req.BadgeMode
 	}
+	if req.PresenceStatus != nil {
+		if !config.ValidPresenceStatus(*req.PresenceStatus) {
+			http.Error(w, fmt.Sprintf("unknown presence status %q", *req.PresenceStatus), http.StatusBadRequest)
+			return
+		}
+		merged.General.PresenceStatus = req.PresenceStatus
+	}
 	if req.PlaybackPriority != nil {
 		if !config.ValidPlaybackPriority(req.PlaybackPriority) {
 			http.Error(w, "playback priority must list each of the four categories exactly once", http.StatusBadRequest)
@@ -588,6 +602,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if req.BadgeMode != nil {
 		s.cfg.SetBadgeMode(*req.BadgeMode)
 	}
+	if req.PresenceStatus != nil {
+		s.cfg.SetPresenceStatus(*req.PresenceStatus)
+		// push it into the live gateway too: a session with an activity
+		// re-sends presence immediately, an idle one picks it up on the
+		// next identify
+		s.gw.SetStatus(*req.PresenceStatus)
+	}
 	if req.PlaybackPriority != nil {
 		s.cfg.SetPlaybackPriority(req.PlaybackPriority)
 	}
@@ -638,6 +659,7 @@ type configView struct {
 	ListenArt             string       `json:"listenArt"`
 	ListenHover           string       `json:"listenHover"`
 	BadgeMode             string       `json:"badgeMode"`
+	PresenceStatus        string       `json:"presenceStatus"`
 	ArtRelay              string       `json:"artRelay"`
 	PlaybackPriority      []string     `json:"playbackPriority"`
 	Defaults              defaultsview `json:"defaults"`
@@ -656,6 +678,7 @@ type defaultsview struct {
 	WatchStateFormat      string   `json:"watchStateFormat"`
 	ListenDetailsFormat   string   `json:"listenDetailsFormat"`
 	ListenStateFormat     string   `json:"listenStateFormat"`
+	PresenceStatus        string   `json:"presenceStatus"`
 	ArtRelay              string   `json:"artRelay"`
 	PlaybackPriority      []string `json:"playbackPriority"`
 }
@@ -688,6 +711,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 		ListenArt:             s.cfg.ListenArtMode(),
 		ListenHover:           s.cfg.ListenHoverMode(),
 		BadgeMode:             s.cfg.BadgeMode(),
+		PresenceStatus:        s.cfg.PresenceStatus(),
 		ArtRelay:              s.cfg.ArtRelay,
 		PlaybackPriority:      s.cfg.PlaybackPriorityList(),
 		Defaults: defaultsview{
@@ -703,6 +727,7 @@ func (s *Server) handleConfigGet(w http.ResponseWriter, r *http.Request) {
 			WatchStateFormat:      config.DefaultWatchStateFormat,
 			ListenDetailsFormat:   config.DefaultListenDetailsFormat,
 			ListenStateFormat:     config.DefaultListenStateFormat,
+			PresenceStatus:        config.DefaultPresenceStatus,
 			ArtRelay:              config.DefaultArtRelay,
 			PlaybackPriority:      config.DefaultPlaybackPriority(),
 		},

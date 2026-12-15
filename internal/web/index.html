@@ -73,6 +73,12 @@
     background: radial-gradient(circle at 35% 30%, #ffb8b8, #cf4046 55%, #8a1c22);
     box-shadow: 0 0 7px 1px rgba(207, 64, 70, .5), inset 0 1px 1px rgba(255, 255, 255, .5);
   }
+  /* idle: connected on purpose to nothing, because there is no activity to
+     publish. a plain grey orb, not an alarm color */
+  .idle {
+    background: radial-gradient(circle at 35% 30%, #ececec, #9c9c9c 55%, #5a5a5a);
+    box-shadow: 0 0 5px 1px rgba(156, 156, 156, .35), inset 0 1px 1px rgba(255, 255, 255, .5);
+  }
   .discord-preview {
     --discord-card: #242429;
     --discord-muted: #b5bac1;
@@ -264,7 +270,7 @@
   .fmt-legend .legend-title { font-weight: bold; margin-bottom: .2rem; }
   .legend-row { display: flex; gap: .4rem; align-items: baseline; margin: .12rem 0; }
   .legend-row code { flex: none; min-width: 7em; }
-  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg, #prio-msg { text-align: center; margin-top: .5rem; }
+  #general-msg, #jf-conn-msg, #plex-conn-msg, #jf-presence-msg, #plex-signin-msg, #plex-signin-connect-msg, #prio-msg, #presence-status-msg { text-align: center; margin-top: .5rem; }
   /* 7.css hides the real checkbox and paints the box on input+label; keep
      that pairing but stop .field label from forcing it to a block */
   .field input[type="checkbox"] + label { display: inline-flex; margin-bottom: 0; }
@@ -428,7 +434,7 @@
       {{end}}
       <div>
         <span id="gw-dot" class="dot {{.GwState}}" aria-hidden="true"></span>
-        <span id="gw-text">{{if eq .GwState "ok"}}gateway connected{{else if eq .GwState "warn"}}gateway starting up...{{else}}gateway offline{{end}}</span>
+        <span id="gw-text">{{if eq .GwState "ok"}}gateway connected{{else if eq .GwState "warn"}}gateway starting up...{{else if eq .GwState "idle"}}gateway idle, nothing playing{{else}}gateway offline{{end}}</span>
       </div>
       <div id="last-error" class="error-message"{{if not .LastError}} style="display:none"{{end}}>{{.LastError}}</div>
     </fieldset>
@@ -476,6 +482,19 @@
           </div>
         </section>
       </div>
+      <div class="row">
+        <!-- no for= here on purpose: the association makes 7.css hand the
+             label's hover/focus styling to the select, so the dropdown lit
+             up blue whenever the words were touched. only the select itself
+             should react -->
+        <label>Discord status during playback</label>
+        <select id="cfg-presence-status" title="the Discord status to show while homelabRPC publishes a playback activity">
+          <option value="online">online</option>
+          <option value="dnd">do not disturb</option>
+          <option value="idle">idle</option>
+        </select>
+      </div>
+      <div id="presence-status-msg" style="display:none"></div>
     </fieldset>
 
     <fieldset class="general">
@@ -507,7 +526,7 @@
             </div>
           </div>
           <div class="field">
-            <label for="cfg-art-relay">art relay</label>
+            <label>art relay</label>
             <select id="cfg-art-relay">
               <option value="off">off</option>
               <option value="litterbox">litterbox (catbox)</option>
@@ -594,7 +613,10 @@
                 <div class="hint">when off, pausing clears the presence instead of showing "(paused)"</div>
               </div>
               <div class="field field-left">
-                <label for="cfg-jf-badge">cover badge</label>
+                <!-- no for= on purpose, same as the presence status label: the
+                     association makes the select light up when the words get
+                     touched -->
+                <label>cover badge</label>
                 <select id="cfg-jf-badge">
                   <option value="off">none</option>
                   <option value="logo">server logo</option>
@@ -648,7 +670,7 @@
                 </div>
               </div>
               <div class="field field-left">
-                <label for="art-pref">episode artwork</label>
+                <label>episode artwork</label>
                 <select id="art-pref">
                   <option value="backdrop"{{if eq .ArtPreference "backdrop"}} selected{{end}}>backdrop</option>
                   <option value="poster"{{if eq .ArtPreference "poster"}} selected{{end}}>poster</option>
@@ -705,7 +727,7 @@
                 </div>
               </div>
               <div class="field field-left">
-                <label for="cfg-jf-listen-art">listening artwork</label>
+                <label>listening artwork</label>
                 <select id="cfg-jf-listen-art">
                   <option value="album">album art</option>
                   <option value="artist">artist photo</option>
@@ -713,7 +735,7 @@
                 <div class="hint" id="cfg-jf-listen-art-hint" style="display:none">please note that artist photos are pretty sparse with the default jellyfin metadata provider. if an artist has no photo, the album art is used instead</div>
               </div>
               <div class="field field-left">
-                <label for="cfg-jf-hover">cover hover &amp; third line</label>
+                <label>cover hover &amp; third line</label>
                 <select id="cfg-jf-hover">
                   <option value="off">off</option>
                   <option value="title">track name</option>
@@ -934,7 +956,7 @@
     el.classList.toggle("warn", state === "warn");
     el.classList.toggle("bad", state === "bad");
   };
-  const gwText = {ok: "gateway connected", warn: "gateway starting up...", bad: "gateway offline"};
+  const gwText = {ok: "gateway connected", warn: "gateway starting up...", idle: "gateway idle, nothing playing", bad: "gateway offline"};
   const jfText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
   const plexText = {ok: "reachable", warn: "checking...", bad: "unreachable"};
 
@@ -1233,6 +1255,36 @@
     showPaused: $("cfg-jf-show-paused").checked,
     badgeMode: $("cfg-jf-badge").value,
   }));
+  // the status picker sits under the live preview and applies on change:
+  // one control, no save button. on failure it snaps back to the value the
+  // server actually has so the ui never lies about what's published
+  let presenceStatusApplied = "online";
+  $("cfg-presence-status").addEventListener("change", () => {
+    const msg = $("presence-status-msg");
+    const sel = $("cfg-presence-status");
+    queuedSettingsSave = queuedSettingsSave.then(async () => {
+      try {
+        const r = await fetch("/api/settings", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({presenceStatus: sel.value}),
+        });
+        if (!r.ok) {
+          showMsg(msg, await r.text(), false);
+          sel.value = presenceStatusApplied;
+          return;
+        }
+        const status = await r.json();
+        settingsRevision++;
+        renderStatus(status);
+        presenceStatusApplied = sel.value;
+        showMsg(msg, "saved!", true);
+      } catch (e) {
+        showMsg(msg, "could not save, server unreachable", false);
+        sel.value = presenceStatusApplied;
+      }
+    });
+  });
 
   // saving general-level config restarts the server. poll until it's back
   async function waitRestart(msgEl) {
@@ -1707,6 +1759,8 @@
     updateArtHint();
     $("cfg-jf-hover").value = c.listenHover || "off";
     $("cfg-jf-badge").value = c.badgeMode || "pause";
+    presenceStatusApplied = c.presenceStatus || defaults.presenceStatus || "online";
+    $("cfg-presence-status").value = presenceStatusApplied;
     $("cfg-jellyfin-api-key").placeholder = c.jellyfinApiKeySet ? "•••••••• (already set)" : "not set";
   }
   // playback priority: a drag-to-reorder list. the four categories are fixed,

@@ -165,13 +165,19 @@ func TestHandleArtPreviewRejectsUnknownPreference(t *testing.T) {
 }
 
 func TestDotStateStartupGrace(t *testing.T) {
-	if got := dotState(true, time.Hour); got != "ok" {
+	if got := dotState(true, false, time.Hour); got != "ok" {
 		t.Errorf("connected = %q, want ok", got)
 	}
-	if got := dotState(false, time.Second); got != "warn" {
+	if got := dotState(false, true, time.Hour); got != "idle" {
+		t.Errorf("intentionally disconnected = %q, want idle", got)
+	}
+	if got := dotState(false, true, time.Second); got != "idle" {
+		t.Errorf("idle during grace = %q, want idle", got)
+	}
+	if got := dotState(false, false, time.Second); got != "warn" {
 		t.Errorf("fresh boot = %q, want warn", got)
 	}
-	if got := dotState(false, startupGrace+time.Second); got != "bad" {
+	if got := dotState(false, false, startupGrace+time.Second); got != "bad" {
 		t.Errorf("stale boot = %q, want bad", got)
 	}
 }
@@ -665,6 +671,61 @@ func TestHandleSettingsListenHoverLive(t *testing.T) {
 	}
 	if got := cfg.ListenHoverMode(); got != "album" {
 		t.Errorf("live hover mode = %q, want untouched album after the rejected save", got)
+	}
+}
+
+// TestHandleSettingsPresenceStatusLive checks that the presence status picker
+// is persisted, applied to the running config, validated, and left alone by
+// saves that don't mention it.
+func TestHandleSettingsPresenceStatusLive(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.SetPresenceStatus("online")
+	prefs, err := settings.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := tokens.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	oauth := discord.NewOAuth(cfg, store, slog.Default())
+	gw := discord.NewGateway(oauth, "client-id", false, slog.Default())
+	srv := New(cfg, oauth, gw, sources.NewJellyfin(cfg, slog.Default()), sources.NewPlex(cfg, slog.Default()), prefs, slog.Default())
+
+	body := `{"presenceStatus":"dnd"}`
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := cfg.PresenceStatus(); got != "dnd" {
+		t.Errorf("live presence status = %q, want dnd", got)
+	}
+	got := prefs.Get()
+	if got.General.PresenceStatus == nil || *got.General.PresenceStatus != "dnd" {
+		t.Errorf("stored presenceStatus = %v, want pointer to dnd", got.General.PresenceStatus)
+	}
+
+	// an unrelated save leaves the status alone
+	body = `{"jellyfinWatchingName":"Anime"}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := cfg.PresenceStatus(); got != "dnd" {
+		t.Errorf("live presence status = %q, want still dnd", got)
+	}
+
+	// unknown statuses are rejected and change nothing
+	body = `{"presenceStatus":"offline"}`
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings", strings.NewReader(body)))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400 for an unknown status", rec.Code)
+	}
+	if got := cfg.PresenceStatus(); got != "dnd" {
+		t.Errorf("live presence status = %q, want untouched dnd after the rejected save", got)
 	}
 }
 
